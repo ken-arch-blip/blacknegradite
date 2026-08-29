@@ -1,5 +1,4 @@
-/* Combat / loot / bounty rules test over raw websockets.
-   Start the server with BM_TEST=1 first, then: node combat-test.js */
+/* Rules test over raw websockets. Run with: node run-tests.js */
 'use strict';
 const WebSocket = require('ws');
 
@@ -8,18 +7,20 @@ const wait = ms => new Promise(r => setTimeout(r, ms));
 
 function client(name) {
   const ws = new WebSocket(URL);
-  const c = { ws, name, id: null, code: null, snap: null, events: [], world: null };
+  const c = { ws, name, id: null, code: null, snap: null, events: [], room: null, over: null, catalog: null };
   ws.on('message', d => {
     const m = JSON.parse(d);
     if (m.t === 'joined') { c.id = m.id; c.code = m.code; }
-    else if (m.t === 'start') c.world = m.world;
+    else if (m.t === 'catalog') c.catalog = m;
+    else if (m.t === 'room') c.room = m;
     else if (m.t === 's') c.snap = m;
     else if (m.t === 'ev') c.events.push(m);
+    else if (m.t === 'runover') c.over = m;
     else if (m.t === 'err') c.err = m.m;
   });
   c.send = o => ws.send(JSON.stringify(o));
   c.open = new Promise(r => ws.on('open', r));
-  c.row = () => (c.snap ? c.snap.ps.find(p => p[0] === c.id) : null);
+  c.self = () => (c.snap ? c.snap.ps.find(p => p.id === c.id) : null);
   c.me = () => (c.snap ? c.snap.me : null);
   return c;
 }
@@ -30,98 +31,158 @@ const check = (label, cond, extra) => {
   console.log(`${cond ? 'PASS ' : 'FAIL '} ${label}${extra !== undefined ? '   ' + JSON.stringify(extra) : ''}`);
 };
 
+// clear the current room and walk through a door, preferring a reward kind
+async function advance(a, b, prefer) {
+  a.send({ t: 'tp', killall: 1 });
+  if (a.snap && a.snap.boss) a.send({ t: 'tp', killboss: 1 });
+  await wait(500);
+  const portals = a.snap.po;
+  if (!portals.length) return null;
+  let target = portals.find(p => p[2] === prefer) || portals[0];
+  const before = a.room ? a.room.index : -1;
+  a.send({ t: 'tp', x: target[0], y: target[1] });
+  b.send({ t: 'tp', x: target[0], y: target[1] });
+  await wait(600);
+  for (let i = 0; i < 30 && a.room.index === before; i++) {
+    a.send({ t: 'tp', x: target[0], y: target[1] });
+    await wait(300);
+  }
+  return target[2];
+}
+
 (async () => {
-  const a = client('Vex');   // attacker
-  const b = client('Kai');   // victim
+  const a = client('Vex');
+  const b = client('Kai');
   await a.open;
   a.send({ t: 'create', name: 'Vex' });
   await wait(300);
   await b.open;
   b.send({ t: 'join', code: a.code, name: 'Kai' });
-  await wait(300);
+  await wait(250);
+
+  check('catalog reaches the client', !!a.catalog && Object.keys(a.catalog.agents).length === 4,
+    a.catalog && Object.keys(a.catalog.agents));
+
+  a.send({ t: 'agent', id: 'sova' });
+  b.send({ t: 'agent', id: 'sage' });
+  await wait(200);
   a.send({ t: 'start' });
+  await wait(900);
+
+  check('run starts and room 1 is sent', !!a.room && a.room.index === 0, a.room && a.room.index);
+  check('arena has walls', a.room.arena.walls.length > 4, a.room.arena.walls.length);
+  check('agent stats applied (SIGHT: 105hp)', a.self().mhp === 105, a.self() && a.self().mhp);
+  check('WARDEN has more health than SIGHT', b.self().mhp === 130, b.self() && b.self().mhp);
+  check('enemies spawn in a fight room', a.snap.es.length > 0, a.snap.es.length);
+  check('starting weapon is the Classic', a.self().w === 'classic', a.self().w);
+  check('magazine matches the weapon', a.me().mag === 12, a.me().mag);
+
+  // ---- shooting
+  const before = a.snap.es[0];
+  a.send({ t: 'tp', x: before[2] - 120, y: before[3] });
+  await wait(200);
+  const ang = 0;
+  a.send({ t: 'i', k: 16, a: ang });
+  await wait(700);
+  a.send({ t: 'i', k: 0, a: ang });
+  await wait(200);
+  check('firing consumes ammo', a.me().ammo < 12, a.me().ammo);
+  a.send({ t: 'rl' });
+  await wait(200);
+  check('reload starts', a.me().rl > 0, a.me().rl);
+  await wait(1600);
+  check('reload refills the magazine', a.me().ammo === 12, a.me().ammo);
+
+  // ---- ability + ultimate
+  const cd0 = a.me().ab;
+  a.send({ t: 'ab' });
+  await wait(250);
+  check('ability goes on cooldown', a.me().ab > 0, a.me().ab);
+  const marked = a.snap.es.some(e => e[8] === 1);
+  check('SIGHT recon marks enemies', marked);
+
+  a.send({ t: 'tp', ult: 1 });
+  await wait(200);
+  check('ult charge can reach max', a.me().uc >= a.me().um, { uc: a.me().uc, um: a.me().um });
+
+  // ---- clearing and doors
+  a.send({ t: 'tp', killall: 1 });
   await wait(600);
+  check('clearing the room opens doors', a.snap.ph === 'clear' && a.snap.po.length >= 2,
+    { ph: a.snap.ph, doors: a.snap.po.length });
 
-  check('match starts for both clients', !!a.world && !!b.world);
-  check('loot spawned on the map', a.snap && a.snap.lt.length > 0, a.snap && a.snap.lt.length);
-  check('extraction pads exist', a.world.zones.length === 3, a.world.zones.length);
-
-  // ---------------------------------------------------------- 1. looting
-  const crate = a.snap.lt[0];               // [id,x,y,val]
-  b.send({ t: 'tp', x: crate[1], y: crate[2], immune: 0 });
-  await wait(200);
-  b.send({ t: 'i', k: 16, a: 0 });          // hold E
-  await wait(1400);
-  b.send({ t: 'i', k: 0, a: 0 });
-  await wait(200);
-  const bCarry = b.me().carry;
-  check('holding E over a crate banks its value into carry', bCarry === crate[3], { got: bCarry, want: crate[3] });
-
-  // ------------------------------------------------- 2. vision + backstab
-  const cx = crate[1], cy = crate[2];
-  b.send({ t: 'tp', x: cx, y: cy, ang: 0, immune: 0 });
-  a.send({ t: 'tp', x: cx - 45, y: cy, ang: 0, immune: 0 });
-  await wait(300);
-  check('players within view distance see each other', a.snap.ps.length === 2, a.snap.ps.length);
-
-  const aCarryBefore = a.me().carry;
-  a.events.length = 0;
-  a.send({ t: 'atk', a: 0 });               // swing into Kai's back
-  await wait(400);
-  const killEv = a.events.find(e => e.kind === 'kill');
-  check('a hit from behind is a one-shot kill', !!killEv && killEv.back === 1, killEv && { back: killEv.back });
-  check('the killer takes the victim\'s carried loot',
-    a.me().carry === aCarryBefore + bCarry, { got: a.me().carry, want: aCarryBefore + bCarry });
-  check('the victim drops to 0 carried', b.me().carry === 0, b.me().carry);
-  check('the victim is dead and respawning', b.me().alive === 0 && b.me().rs > 0, { alive: b.me().alive, rs: b.me().rs });
-
-  // ------------------------------------------------------ 3. frontal hit
-  console.log('   (waiting out the 12s respawn…)');
-  await wait(13000);
-  check('victim respawned', b.me().alive === 1);
-
-  b.send({ t: 'tp', x: cx, y: cy, ang: Math.PI, immune: 0 });   // facing back at the attacker
-  a.send({ t: 'tp', x: cx - 45, y: cy, ang: 0, immune: 0 });
-  await wait(350);
-  a.events.length = 0;
-  a.send({ t: 'atk', a: 0 });
-  await wait(400);
-  const hitEv = a.events.find(e => e.kind === 'hit');
-  check('a frontal hit lands but does not kill', !!hitEv && hitEv.back === 0 && b.me().hp > 0,
-    hitEv && { dmg: hitEv.dmg, back: hitEv.back, hp: b.me().hp });
-  check('frontal damage is the base value', hitEv && hitEv.dmg === 42, hitEv && hitEv.dmg);
-
-  // --------------------------------------------------- 4. walls block hits
-  const slab = a.world.walls.find(w => w.w <= 40 && w.h > 120 && w.x > 100);
-  if (slab) {
-    const wy = slab.y + slab.h / 2;
-    b.send({ t: 'tp', x: slab.x + slab.w + 30, y: wy, ang: 0, immune: 0 });
-    a.send({ t: 'tp', x: slab.x - 30, y: wy, ang: 0, immune: 0 });
-    await wait(350);
-    const hpBefore = b.me().hp;
-    a.events.length = 0;
-    a.send({ t: 'atk', a: 0 });
-    await wait(400);
-    check('a wall between you blocks the swing', b.me().hp === hpBefore, { before: hpBefore, after: b.me().hp });
+  const took = await advance(a, b, 'protocol');
+  check('walking into a door moves the squad on', a.room.index === 1, a.room.index);
+  if (took === 'protocol') {
+    check('the protocol door offers three upgrades', a.me().ch && a.me().ch.length === 3, a.me().ch && a.me().ch.length);
+    const pick = a.me().ch[0];
+    a.send({ t: 'choose', id: pick.id });
+    await wait(300);
+    check('choosing a protocol banks it', a.me().pr.some(p => p[0] === pick.id), a.me().pr);
+    check('the picker closes after choosing', !a.me().ch);
   } else {
-    console.log('SKIP  no thin slab in this map seed to test wall blocking');
+    console.log('SKIP  no protocol door offered this seed');
   }
 
-  // ------------------------------------------------------- 5. extraction
-  // wait for a pad to open, then stand in it
-  console.log('   (waiting for the first extraction pad…)');
-  let guard = 0;
-  while (a.snap.zi < 0 && guard++ < 200) await wait(1000);
-  check('an extraction pad opened', a.snap.zi >= 0, a.snap.zi);
-  if (a.snap.zi >= 0) {
-    const z = a.world.zones[a.snap.zi];
-    const carried = a.me().carry;
-    for (let i = 0; i < 12; i++) { a.send({ t: 'tp', x: z.x, y: z.y, immune: 0 }); await wait(500); }
-    check('standing on the pad extracts you', a.me().ext === 1, a.me().ext);
-    check('extracting banks what you carried', a.me().banked >= carried, { banked: a.me().banked, carried });
+  // ---- march to the boss (room index 3)
+  for (let i = a.room.index; i < 3; i++) await advance(a, b);
+  await wait(500);
+  check('room 4 is the boss room', a.room.kind === 'boss', a.room.kind);
+  check('VERITY is present', !!a.snap.boss && a.snap.boss.name === 'VERITY', a.snap.boss && a.snap.boss.name);
+  check('VERITY starts in phase 1', a.snap.boss.ph === 1, a.snap.boss.ph);
+  check('VERITY is big', a.snap.boss.r >= 60, a.snap.boss && a.snap.boss.r);
+
+  a.send({ t: 'tp', bosshp: 0.5 });
+  await wait(400);
+  check('half health puts VERITY in phase 2', a.snap.boss.ph === 2, a.snap.boss.ph);
+  a.send({ t: 'tp', bosshp: 0.2 });
+  await wait(400);
+  check('one fifth health puts VERITY in phase 3', a.snap.boss.ph === 3, a.snap.boss.ph);
+
+  // let it actually attack — sample across several seconds, its patterns cycle
+  a.events.length = 0;
+  let sawBullets = false, sawAttack = false;
+  for (let i = 0; i < 40 && !(sawBullets && sawAttack); i++) {
+    await wait(250);
+    if (a.snap.bs.some(bl => bl[2] === 1)) sawBullets = true;
+    if (['spiral', 'slam', 'charge', 'telegraph', 'rain', 'summon'].includes(a.snap.boss.st)) sawAttack = true;
   }
+  check('VERITY runs its attack patterns', sawAttack, a.snap.boss && a.snap.boss.st);
+  check('VERITY fills the room with bullets', sawBullets);
+
+  a.send({ t: 'tp', killboss: 1 });
+  await wait(500);
+  check('VERITY can be killed', !a.snap.boss);
+  a.send({ t: 'tp', killall: 1 });     // it may have left minions behind
+  await wait(600);
+  check('the boss room clears once nothing is left', a.snap.ph === 'clear', a.snap.ph);
+  check('a boss kill pays out credits', a.me().cr > 200, a.me().cr);
+
+  // ---- shop
+  await advance(a, b);
+  await wait(400);
+  check('a supply point follows the boss', a.room.kind === 'shop', a.room.kind);
+  check('the shop stocks five things', a.snap.sh.length === 5, a.snap.sh.length);
+
+  const item = a.snap.sh.find(s => s[3] === 'weapon');
+  a.send({ t: 'tp', x: item[1], y: item[2], credits: 5000 });
+  await wait(300);
+  a.send({ t: 'buy' });
+  await wait(400);
+  check('buying a gun equips it', a.self().w === item[4].toLowerCase() || a.self().w !== 'classic',
+    { got: a.self().w, item: item[4] });
+  check('buying spends credits', a.me().cr < 5000, a.me().cr);
+
+  // ---- downing
+  b.send({ t: 'tp', hp: 1, x: 300, y: 300 });
+  a.send({ t: 'tp', x: 1000, y: 800 });
+  await wait(300);
+  const bossless = a.snap.sh.length;
+  b.send({ t: 'tp', hp: 1 });
+  await wait(200);
+  check('shop room has no enemies', a.snap.es.length === 0, a.snap.es.length);
 
   a.ws.close(); b.ws.close();
-  console.log(failures ? `\n${failures} CHECK(S) FAILED` : '\nALL COMBAT CHECKS PASSED');
+  console.log(failures ? `\n${failures} CHECK(S) FAILED` : '\nALL RULES CHECKS PASSED');
   process.exit(failures ? 1 : 0);
 })().catch(e => { console.error('ERROR:', e); process.exit(1); });

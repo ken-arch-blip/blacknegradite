@@ -3,12 +3,12 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
-<title>BLACKMARK — grab, run, survive the bounty</title>
+<title>BLACKMARK — co-op roguelite</title>
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@400;500;700&family=JetBrains+Mono:wght@400;700&display=swap" rel="stylesheet">
 <link rel="stylesheet" href="style.css">
-<link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'><circle cx='16' cy='16' r='13' fill='%23e6b450'/><circle cx='16' cy='16' r='6' fill='%230d0f14'/></svg>">
+<link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'><circle cx='16' cy='16' r='13' fill='%23ffd93b'/><circle cx='11' cy='13' r='2' fill='%23161008'/><circle cx='21' cy='13' r='2' fill='%23161008'/><path d='M10 19a6 6 0 0 0 12 0' stroke='%23161008' stroke-width='2' fill='none' stroke-linecap='round'/></svg>">
 </head>
 <body>
 
@@ -27,14 +27,13 @@
       </div>
       <div>
         <h1>BLACKMARK</h1>
-        <p class="tag">Grab the loot. Get out alive. Everyone knows what you're carrying.</p>
+        <p class="tag">Four agents. Fourteen rooms. One thing at the end of every floor that will not stop smiling.</p>
       </div>
     </header>
 
     <div class="panel-grid">
       <div class="panel">
         <div class="panel-label">Your runner</div>
-
         <div class="ident">
           <div class="pfp-drop" id="pfpDrop" tabindex="0" role="button" aria-label="Upload avatar">
             <canvas id="pfpPreview" width="120" height="120"></canvas>
@@ -44,24 +43,19 @@
             </div>
             <input type="file" id="pfpInput" accept="image/*" hidden>
           </div>
-
           <div class="ident-fields">
             <label class="field">
               <span>Callsign</span>
               <input id="nameInput" maxlength="14" placeholder="Runner" autocomplete="off" spellcheck="false">
             </label>
-            <div class="swatches" id="swatches"></div>
             <p class="micro">Drop an image on the circle or click it. It becomes your ball.</p>
           </div>
         </div>
       </div>
 
       <div class="panel">
-        <div class="panel-label">Get in a match</div>
-        <button class="btn btn-primary" id="btnCreate">
-          <span>Create a lobby</span>
-          <kbd>host</kbd>
-        </button>
+        <div class="panel-label">Squad up</div>
+        <button class="btn btn-primary" id="btnCreate"><span>Create a squad</span><kbd>host</kbd></button>
         <div class="or"><span>or</span></div>
         <form class="joinrow" id="joinForm">
           <input id="codeInput" maxlength="4" placeholder="CODE" autocomplete="off" spellcheck="false">
@@ -74,10 +68,12 @@
     <div class="howto">
       <div class="howto-item"><b>WASD</b> move</div>
       <div class="howto-item"><b>Mouse</b> aim</div>
-      <div class="howto-item"><b>Click</b> slash</div>
-      <div class="howto-item"><b>Shift</b> dash</div>
-      <div class="howto-item"><b>Hold E</b> loot</div>
-      <div class="howto-item accent"><b>Behind them</b> = one hit kill</div>
+      <div class="howto-item"><b>Hold click</b> fire</div>
+      <div class="howto-item"><b>R</b> reload</div>
+      <div class="howto-item"><b>Q</b> ability</div>
+      <div class="howto-item"><b>F</b> ultimate</div>
+      <div class="howto-item"><b>E</b> buy / interact</div>
+      <div class="howto-item accent"><b>Stand by a downed ally</b> to pick them up</div>
     </div>
   </div>
 </section>
@@ -87,29 +83,39 @@
   <div class="lobby-wrap">
     <div class="lobby-head">
       <div>
-        <div class="panel-label">Lobby code</div>
+        <div class="panel-label">Squad code</div>
         <div class="code" id="lobbyCode">----</div>
         <button class="copy" id="btnCopy">copy link</button>
       </div>
       <div class="lobby-actions">
-        <span class="count" id="lobbyCount">1 runner</span>
+        <span class="count" id="lobbyCount">1 agent</span>
         <button class="btn btn-primary" id="btnStart">Start the run</button>
         <p class="micro" id="hostNote">Waiting for the host to start…</p>
       </div>
     </div>
+
+    <div class="panel-label">Pick your agent</div>
+    <div class="agents" id="agentGrid"></div>
+
+    <div class="panel-label" style="margin-top:26px">Squad</div>
     <div class="roster" id="roster"></div>
+
     <div class="rules">
       <div class="rule">
-        <h3>1 — Scavenge</h3>
-        <p>Hold <b>E</b> over a crate to take it. What you carry slows you down and it is <b>not</b> yours until you extract.</p>
+        <h3>The run</h3>
+        <p>Fourteen rooms. Doors stay shut until the room is empty. Clear it, then pick which door you walk through — each one promises a different reward.</p>
       </div>
       <div class="rule">
-        <h3>2 — The mark</h3>
-        <p>Every 50s the richest runner is <b>marked</b>. The whole map sees them through walls. Survive the cycle and the bounty is yours — die and your killer takes everything.</p>
+        <h3>Shield, then health</h3>
+        <p>Shield soaks damage first and grows back after a few quiet seconds. Health does not. Med kits and Warden are how you get it back.</p>
       </div>
       <div class="rule">
-        <h3>3 — Extract</h3>
-        <p>One pad is open at a time and it rotates. Stand in it for 5 seconds without getting cut down.</p>
+        <h3>Protocols</h3>
+        <p>Pick one of three upgrades every time a door offers them. They stack all run and reset when it ends. That's the whole game.</p>
+      </div>
+      <div class="rule">
+        <h3>VERITY</h3>
+        <p>Every fourth room. A very large, very yellow, very happy sphere. It gets happier as its health drops.</p>
       </div>
     </div>
   </div>
@@ -120,58 +126,67 @@
   <canvas id="game"></canvas>
 
   <div id="hud">
+    <!-- top -->
     <div class="hud-top">
-      <div class="hud-chip timer"><span class="mono" id="hudTime">7:00</span></div>
-      <div class="hud-chip cycle" id="hudCycle">
-        <span class="lbl">mark in</span><span class="mono" id="hudCycleT">50</span>
+      <div class="hud-chip room"><span class="lbl">room</span><span class="mono" id="hudRoom">1/14</span></div>
+      <div class="hud-chip wave" id="hudWave"><span class="lbl">wave</span><span class="mono" id="hudWaveN">1/2</span></div>
+    </div>
+
+    <div id="bossBar" class="hidden">
+      <div class="bb-top"><span class="bb-name" id="bossName">VERITY</span><span class="bb-phase mono" id="bossPhase">PHASE 1</span></div>
+      <div class="bb-track"><i id="bossFill"></i><u id="bossChip"></u></div>
+    </div>
+
+    <!-- bottom left: vitals + abilities -->
+    <div class="hud-left">
+      <div class="agent-card">
+        <div class="agent-ball" id="agentBall"></div>
+        <div class="bars">
+          <div class="bar hp"><i id="hpFill"></i><span class="mono" id="hpTxt">100</span></div>
+          <div class="bar sh"><i id="shFill"></i><span class="mono" id="shTxt">50</span></div>
+        </div>
       </div>
-      <div class="hud-chip zone" id="hudZone">
-        <span class="lbl">extract</span><span class="mono" id="hudZoneT">--</span>
+      <div class="skills">
+        <div class="skill" id="skillAb"><b id="abKey">Q</b><span id="abName">Updraft</span><i class="cd" id="abCd"></i></div>
+        <div class="skill ult" id="skillUlt"><b>F</b><span id="ultName">Bladestorm</span><i class="cd" id="ultCd"></i><em class="mono" id="ultTxt">0/10</em></div>
       </div>
     </div>
 
-    <div class="hud-bottom">
-      <div class="vitals">
-        <div class="hpbar"><i id="hpFill"></i></div>
-        <div class="dash" id="dashPip"><span>DASH</span></div>
-      </div>
-      <div class="wallet">
-        <div class="w-carry"><span class="lbl">carrying</span><b class="mono" id="hudCarry">0</b></div>
-        <div class="w-bank"><span class="lbl">banked</span><b class="mono" id="hudBank">0</b></div>
+    <!-- bottom right: weapon + credits -->
+    <div class="hud-right">
+      <div class="credits"><span class="lbl">credits</span><b class="mono" id="hudCredits">0</b></div>
+      <div class="weapon">
+        <span class="wname" id="wepName">Classic</span>
+        <div class="ammo"><b class="mono" id="ammoNow">12</b><span class="mono" id="ammoMag">/12</span></div>
+        <div class="reload hidden" id="reloadWrap"><i id="reloadFill"></i><span>RELOADING</span></div>
       </div>
     </div>
 
     <div id="feed"></div>
-    <div id="toast"></div>
+    <div id="banner"></div>
 
-    <div id="channel" class="hidden">
-      <div class="ch-ring"><svg viewBox="0 0 100 100"><circle cx="50" cy="50" r="44"/><circle cx="50" cy="50" r="44" id="chArc"/></svg></div>
-      <div class="ch-label" id="chLabel">LOOTING</div>
+    <div id="portalHint" class="hidden">
+      <span id="portalTxt">MOVING OUT</span>
+      <b class="mono" id="portalCd">3</b>
     </div>
 
-    <div id="deadOverlay" class="hidden">
+    <div id="shopHint" class="hidden"><b>E</b> <span id="shopTxt">buy</span></div>
+
+    <div id="downOverlay" class="hidden">
       <div class="dead-card">
-        <h2>CUT DOWN</h2>
-        <p id="deadBy">You dropped everything you were carrying.</p>
-        <div class="respawn"><span class="mono" id="respawnT">12</span><span class="lbl">respawn</span></div>
+        <h2>DOWN</h2>
+        <p>A teammate has to stand next to you.</p>
+        <div class="respawn"><span class="mono" id="downT">28</span><span class="lbl">before you're out</span></div>
       </div>
     </div>
 
-    <div id="extractedOverlay" class="hidden">
-      <div class="dead-card out">
-        <h2>EXTRACTED</h2>
-        <p id="extLine">You made it out.</p>
+    <!-- protocol picker -->
+    <div id="protoPick" class="hidden">
+      <div class="pp-head">
+        <h2>PROTOCOL</h2>
+        <p>Pick one. It stacks for the rest of the run.</p>
       </div>
-    </div>
-
-    <div id="markBanner" class="hidden">
-      <div class="mark-inner">
-        <span class="mark-eye"></span>
-        <div>
-          <b>YOU ARE MARKED</b>
-          <small>Everyone can see you. Bounty <span class="mono" id="markBounty">0</span></small>
-        </div>
-      </div>
+      <div class="pp-cards" id="ppCards"></div>
     </div>
   </div>
 </section>
@@ -179,7 +194,8 @@
 <!-- ============================================================ RESULTS -->
 <section id="screen-results" class="screen">
   <div class="res-wrap">
-    <h2 class="res-title">RUN OVER</h2>
+    <h2 class="res-title" id="resTitle">RUN OVER</h2>
+    <p class="res-sub" id="resSub"></p>
     <ol class="res-list" id="resList"></ol>
     <button class="btn btn-primary" id="btnAgain">Run it back</button>
     <p class="micro" id="againNote">Waiting for the host…</p>

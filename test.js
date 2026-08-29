@@ -1,4 +1,4 @@
-/* Headless two-player smoke test. Run the server first, then: node test.js */
+/* Headless browser test + screenshots. Run with: node run-visual.js */
 'use strict';
 const { chromium } = require('playwright');
 
@@ -6,108 +6,145 @@ const URL = process.env.URL || 'http://localhost:3000';
 const wait = ms => new Promise(r => setTimeout(r, ms));
 
 (async () => {
-  const browser = await chromium.launch(
-    process.env.CHROME_PATH ? { executablePath: process.env.CHROME_PATH } : {}
-  );
+  const t0 = Date.now();
+  const log = (...a) => console.log(`[${((Date.now() - t0) / 1000).toFixed(1)}s]`, ...a);
+  const browser = await chromium.launch(process.env.CHROME_PATH ? { executablePath: process.env.CHROME_PATH } : {});
+  log('browser up');
   const errs = [];
   const mk = async (name) => {
-    const page = await browser.newPage({ viewport: { width: 1280, height: 760 } });
-    page.on('console', m => { if (m.type() === 'error') errs.push(`[${name}] ${m.text()}`); });
+    const page = await browser.newPage({ viewport: { width: 1360, height: 800 } });
+    page.on('console', m => { if (m.type() === 'error' && !m.text().includes('ERR_TUNNEL')) errs.push(`[${name}] ${m.text()}`); });
     page.on('pageerror', e => errs.push(`[${name}] PAGEERROR ${e.message}`));
-    await page.goto(URL);
+    await page.goto(URL, { waitUntil: 'domcontentloaded', timeout: 20000 });
+    await page.waitForSelector('#nameInput', { timeout: 10000 });
     await page.fill('#nameInput', name);
+    log('page ready:', name);
     return page;
   };
 
   const host = await mk('Vex');
   const guest = await mk('Kai');
+  await host.screenshot({ path: 'shot-menu.png' });
 
   await host.click('#btnCreate');
   await host.waitForSelector('#screen-lobby.active', { timeout: 5000 });
   const code = (await host.textContent('#lobbyCode')).trim();
-  console.log('lobby code:', code);
+  console.log('squad code:', code);
 
+  await host.waitForSelector('.acard', { timeout: 5000 });
+  await host.click('.acard:nth-child(3)');            // SIGHT
   await guest.fill('#codeInput', code);
   await guest.click('#joinForm button');
   await guest.waitForSelector('#screen-lobby.active', { timeout: 5000 });
+  await guest.waitForSelector('.acard', { timeout: 5000 });
+  await guest.click('.acard:nth-child(2)');           // WARDEN
+  await wait(400);
+  await host.screenshot({ path: 'shot-lobby.png' });
 
-  const cards = await host.$$eval('.rcard', els => els.length);
-  console.log('roster cards on host:', cards);
-  if (cards !== 2) throw new Error('roster did not show both players');
+  const cards = await host.$$eval('.rcard', e => e.length);
+  if (cards !== 2) throw new Error('roster did not show both agents');
 
   await host.click('#btnStart');
   await host.waitForSelector('#screen-game.active', { timeout: 5000 });
   await guest.waitForSelector('#screen-game.active', { timeout: 5000 });
-  console.log('match started on both clients');
-
-  // move host around and swing
-  await host.mouse.move(900, 300);
-  await host.keyboard.down('KeyD');
-  await host.keyboard.down('KeyS');
-  const p0 = await host.evaluate(() => { const e = S.ents.get(S.id); return e ? [e.x, e.y] : null; });
   await wait(1200);
+
+  // move + shoot so the fight screenshot has something happening
+  await host.mouse.move(900, 400);
+  await host.keyboard.down('KeyD');
+  await host.mouse.down();
+  await wait(900);
+  await host.mouse.up();
   await host.keyboard.up('KeyD');
-  await host.keyboard.up('KeyS');
-  const p1 = await host.evaluate(() => { const e = S.ents.get(S.id); return [e.x, e.y]; });
-  const moved = Math.hypot(p1[0] - p0[0], p1[1] - p0[1]);
-  console.log('host moved', Math.round(moved), 'px');
-  if (moved < 40) throw new Error('player did not move');
-
-  // stand the two of them next to a crate so the screenshot shows a real scene
-  await host.evaluate(() => {
-    const l = S.snap.lt[0];
-    S.ws.send(JSON.stringify({ t: 'tp', x: l[1] - 60, y: l[2] + 30, ang: 0, immune: 0 }));
-  });
-  await wait(300);
-  const hp = await host.evaluate(() => { const e = S.ents.get(S.id); return [e.x, e.y]; });
-  await guest.evaluate(([x, y]) => {
-    S.ws.send(JSON.stringify({ t: 'tp', x: x + 95, y: y - 20, ang: 3.14, immune: 0 }));
-  }, hp);
-  await wait(500);
-
-  await host.mouse.move(900, 340);
-  await wait(120);
-  await host.mouse.click(900, 340);
-  await wait(180);
-
-  // hold E somewhere (may or may not be on loot, just exercising the path)
-  await host.keyboard.down('KeyE');
-  await wait(600);
-  await host.keyboard.up('KeyE');
+  await wait(200);
 
   const state = await host.evaluate(() => ({
-    hasWorld: !!S.world,
-    ents: S.ents.size,
-    loot: S.loot.size,
-    hp: S.me.hp,
-    tl: S.timeLeft,
-    banked: S.me.banked,
+    arena: !!S.arena, ents: S.ents.size, enemies: S.enemies.size,
+    hp: S.snap.ps.find(p => p.id === S.id).hp, room: S.roomIdx, phase: S.phase,
   }));
-  console.log('host state:', state);
-  if (!state.hasWorld) throw new Error('no world');
-  if (state.loot === 0) throw new Error('no loot spawned');
-  if (state.tl <= 0 || state.tl > 620) throw new Error('bad round timer: ' + state.tl);
-  if (state.ents < 2) throw new Error('players cannot see each other');
+  console.log('fight state:', state);
+  if (!state.arena) throw new Error('no arena');
+  if (state.ents !== 2) throw new Error('both agents should be visible: ' + state.ents);
+  if (state.enemies === 0) throw new Error('no enemies spawned');
+  await host.screenshot({ path: 'shot-fight.png' }); log('fight shot done');
 
-  const gstate = await guest.evaluate(() => ({ ents: S.ents.size, loot: S.loot.size }));
-  console.log('guest state:', gstate);
+  // --- walk the squad to the boss room
+  const advance = async () => {
+    const idx = await host.evaluate(() => S.roomIdx);
+    await host.evaluate(() => sendMsg({ t: 'tp', killall: 1 }));
+    await wait(500);
+    const target = await host.evaluate(() => (S.snap.po[0] || null));
+    if (!target) throw new Error('no doors after clearing');
+    for (const p of [host, guest]) {
+      await p.evaluate(([x, y]) => sendMsg({ t: 'tp', x, y }), [target[0], target[1]]);
+    }
+    for (let i = 0; i < 30; i++) {
+      const now = await host.evaluate(() => S.roomIdx);
+      if (now !== idx) return;
+      await host.evaluate(([x, y]) => sendMsg({ t: 'tp', x, y }), [target[0], target[1]]);
+      await wait(300);
+    }
+    throw new Error('failed to advance a room');
+  };
+  // clear any protocol picker so it does not cover later screenshots
+  const takeProtocol = async () => {
+    for (const p of [host, guest]) {
+      await p.evaluate(() => { if (S.me && S.me.ch) sendMsg({ t: 'choose', id: S.me.ch[0].id }); });
+    }
+    await wait(350);
+  };
+  let guard=0; while ((await host.evaluate(() => S.roomIdx)) < 3) { log('advancing from room', await host.evaluate(()=>S.roomIdx)); await advance(); await takeProtocol(); if(++guard>6) throw new Error('advance guard'); }
+  await wait(1400);
 
-  await host.screenshot({ path: 'shot-game.png' });
-  await guest.screenshot({ path: 'shot-game-2.png' });
+  const boss = await host.evaluate(() => (S.snap.boss ? { name: S.snap.boss.name, ph: S.snap.boss.ph, r: S.snap.boss.r } : null));
+  console.log('boss:', boss);
+  if (!boss) throw new Error('VERITY did not spawn');
 
-  // lobby + menu shots for reference
-  const solo = await mk('Ash');
-  await solo.screenshot({ path: 'shot-menu.png' });
-  await solo.click('#btnCreate');
-  await solo.waitForSelector('#screen-lobby.active');
-  await solo.screenshot({ path: 'shot-lobby.png' });
+  // park the two agents in front of it for the portrait
+  await host.evaluate(() => {
+    const b = S.snap.boss;
+    sendMsg({ t: 'tp', x: b.x - 190, y: b.y + 300 });
+  });
+  await guest.evaluate(() => {
+    const b = S.snap.boss;
+    sendMsg({ t: 'tp', x: b.x + 170, y: b.y + 320 });
+  });
+  await wait(900);
+  await host.screenshot({ path: 'shot-verity-p1.png' });
+
+  await host.evaluate(() => sendMsg({ t: 'tp', bosshp: 0.55 }));
+  await wait(1500);
+  await host.screenshot({ path: 'shot-verity-p2.png' });
+
+  await host.evaluate(() => sendMsg({ t: 'tp', bosshp: 0.18 }));
+  await wait(2200);
+  const ph = await host.evaluate(() => S.snap.boss.ph);
+  console.log('phase after damage:', ph);
+  await host.screenshot({ path: 'shot-verity-p3.png' });
+
+  // charge telegraph
+  await host.evaluate(() => sendMsg({ t: 'tp', bossstate: 'telegraph' }));
+  await wait(350);
+  await host.screenshot({ path: 'shot-verity-charge.png' });
+
+  // protocol picker
+  await host.evaluate(() => {
+    S.me.ch = [
+      { id: 'crit', name: 'Weak Point', blurb: '+12% crit chance (crits deal double)', rarity: 2 },
+      { id: 'double', name: 'Twin Barrel', blurb: 'Fire one extra round per shot, wider spread', rarity: 3 },
+      { id: 'boots', name: 'Light Frame', blurb: '+12% move speed', rarity: 1 },
+    ];
+    openChoices(S.me.ch);
+  });
+  await wait(500);
+  await host.screenshot({ path: 'shot-protocol.png' });
 
   await browser.close();
-
   if (errs.length) {
     console.log('\nCONSOLE ERRORS:');
     errs.forEach(e => console.log(' ', e));
     process.exit(1);
   }
-  console.log('\nALL CHECKS PASSED');
+  console.log('\nALL VISUAL CHECKS PASSED');
+  process.exit(0);
 })().catch(e => { console.error('FAILED:', e.message); process.exit(1); });

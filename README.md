@@ -1,23 +1,59 @@
 # BLACKMARK
 
-Top-down 2D melee extraction PvP. Ball avatars with your own uploaded face. Grab loot, get out alive — and if you're the richest runner on the map, everyone can see you.
+A co-op top-down roguelite for the browser. Valorant's agents and gunplay, Soul Knight's run structure. Up to four players, ball avatars with your own uploaded face, fourteen rooms, and a very large yellow sphere that will not stop smiling.
 
 ## The loop
 
-1. **Scavenge.** Hold `E` over a crate to take it. What you carry slows you down and it is *not* yours until you extract. Die and it drops on the floor for whoever killed you.
-2. **The mark.** Every 50 seconds the richest living runner is **marked**. The whole lobby sees them through walls and on the minimap. Survive the full cycle while marked and the bounty is added to your carry — get killed and your killer takes your loot *and* the bounty. Each cycle a mark survives, the next bounty gets bigger.
-3. **Extract.** One pad is open at a time and it rotates every 75s. Stand in it for 5 seconds without being cut down. Extracting while marked pays the bounty on top.
+Soul Knight's shape, one room at a time:
 
-Round is 7 minutes. Highest banked value wins. Death isn't the end of your round — you respawn in 12 seconds with nothing.
+1. **Clear the room.** Doors stay shut until every enemy is dead. Enemies arrive in waves.
+2. **Pick a door.** Three doors open in the top wall, each labelled with what it promises — **PROTOCOL**, **CREDITS**, **REPAIR** or **WEAPON**. Whoever walks into one starts a three-second countdown and the whole squad moves.
+3. **Repeat.** Every fourth room is **VERITY**. After each boss there's a **supply point** where you spend credits.
 
-## Combat
+Fourteen rooms across three floors. Die and the run resets — protocols, guns, credits, all of it.
 
-Melee only, no guns. One weapon: a blade.
+### Shield, then health
 
-- Left click swings a cone in front of you. ~42 damage, 0.55s cooldown.
-- **Hitting someone from behind does triple damage — that's a one-hit kill.** Positioning is the whole skill.
-- `Shift` / `Space` dashes. 3.2s cooldown. Use it to close a gap or break line of sight.
-- Bushes hide you from anyone more than ~155px away. The mark is never hidden.
+Straight from Soul Knight's armour rule: **shield soaks damage first and regenerates** after 4.5 quiet seconds. **Health does not come back on its own** — med kits, Warden's Mend, the REPAIR door, and Vitals protocols are the only ways.
+
+### Down, not dead
+
+At zero health you're **downed**, not out. A teammate stands next to you for three seconds and you're back at 45%. Bleed out for 28 seconds with nobody coming and you're out of the run. Everyone down at once ends it.
+
+## The agents
+
+| | Ability (Q) | Ultimate (F) |
+|---|---|---|
+| **DART** · 90hp, fast | **Updraft** — blink forward, briefly untouchable | **Bladestorm** — 7s of piercing rounds at double fire rate |
+| **WARDEN** · 130hp, slow | **Mend** — heal yourself and every ally nearby | **Resurrection** — instantly pick up every downed ally |
+| **SIGHT** · 105hp | **Recon** — pulse marks every enemy, marked take +30% | **Hunter's Fury** — three sweeping energy lines |
+| **EMBER** · 115hp | **Blaze** — wall of fire, burns them, heals you | **Run It Back** — 10s: your next death sends you back here instead |
+
+Ultimates charge on kills. Everything else is a cooldown.
+
+## Guns
+
+Seven, Valorant-flavoured: Classic, Spectre, Sheriff, Judge, Vandal, Odin, Operator. Real magazines, reloads, spread and fire modes — the Operator punches through two bodies, the Judge wants you uncomfortably close. You find them behind WEAPON doors and buy them at supply points. Picking one up drops your old one on the floor for a teammate.
+
+## Protocols
+
+Eighteen stacking upgrades, offered three at a time behind PROTOCOL doors and in the shop. Overclock, Hollow Point, Rail Rounds, Siphon, Backlash, Twin Barrel, Executioner and friends. They stack all run and vanish when it ends. That's the roguelite.
+
+## VERITY
+
+A big yellow ball with a smiley face, exactly as ordered. Three phases, and it gets happier as its health drops:
+
+- **Phase 1** — telegraphs a charge (squints, winds up, draws an aim line), hurls itself across the room, then slams out a ring of bullets. Simple smile.
+- **Phase 2** — adds rotating bullet spirals and summons little smiling minions. Mouth opens into a grin.
+- **Phase 3** — faster charges, three-armed spirals, and telegraphed ground slams that track wherever you're standing. Crescent eyes and a jagged manic grin.
+
+Its eyes track the nearest player. It blinks. It squashes when it hits a wall. Adding a second boss is one entry in `spawnBoss` plus a draw function — the phase machine is generic.
+
+## The environment
+
+Three biomes, one per floor: **THE VAULT** (cold concrete, steel crates, blue strip lights), **OVERGROWTH** (moss, roots, bones, green light), **THE FURNACE** (iron, glowing floor seams, ash, orange light). Each room is generated fresh with structural cover, ruined blocks, crate clusters, prop dressing that runs along the architecture rather than scattering, wall lamps that cast real light cones, drifting dust, and doors cut into the top wall that visibly unlock when the room clears.
+
+The whole room fits on screen at once, the way Soul Knight reads.
 
 ## Running it
 
@@ -27,48 +63,44 @@ npm start
 # http://localhost:3000
 ```
 
-Open two browser windows. One creates a lobby, the other joins with the 4-character code (or the copied link).
+Two browser windows: one creates a squad, the other joins with the four-character code or the copied link.
 
-## Tests
-
-Two suites, both self-contained (they boot the server themselves):
-
-```bash
-node run-tests.js    # game rules over raw websockets: looting, backstab kill,
-                     # loot transfer, wall blocking, extraction, respawn
-node run-visual.js   # two headless browsers: lobby, join, start, movement,
-                     # rendering. Writes shot-*.png screenshots.
-```
-
-`run-visual.js` needs `npm i -D playwright` and a Chromium. Set `CHROME_PATH` if yours isn't in Playwright's default location.
-
-Both set `BM_TEST=1`, which enables a teleport message so tests can place players precisely, and shortens the first-extraction wait. **That hook is off in production** — it does nothing unless the env var is set.
+**Controls** — WASD move, mouse aim, hold click to fire, R reload, Q ability, F ultimate, E buy/interact.
 
 ## Deploying to Render
 
 1. Push this folder to a GitHub repo.
-2. On Render: **New → Web Service**, connect the repo.
-3. Settings — Render picks most of this up from `render.yaml`:
-   - Runtime: **Node**
-   - Build command: `npm install`
-   - Start command: `node server.js`
-4. Deploy. WebSockets work on Render's free tier over the same port, no extra config.
+2. Render → **New → Web Service**, connect the repo. `render.yaml` supplies the rest:
+   - Runtime **Node**, build `npm install`, start `node server.js`
+3. Deploy. WebSockets work on the free tier over the same port, no extra config.
 
-**Free-tier caveat:** the service sleeps after ~15 minutes idle and takes ~30s to wake. A match in progress dies with it. Fine for playing with friends, not fine for a public launch — bump to a paid instance if it matters.
+**Free-tier caveat:** the service sleeps after ~15 minutes idle and takes ~30s to wake, which kills a run in progress. Fine for playing with friends; upgrade if you share it around.
+
+## Tests
+
+Both suites boot the server themselves:
+
+```bash
+node run-tests.js    # rules over raw websockets: agent stats, firing, reloads,
+                     # abilities, room clearing, doors, protocols, all three
+                     # VERITY phases, the shop, credits
+node run-visual.js   # two headless browsers through the whole flow, writes
+                     # shot-*.png screenshots of the lobby, a fight, and VERITY
+```
+
+`run-visual.js` needs `npm i -D playwright` and a Chromium; set `CHROME_PATH` if yours isn't where Playwright expects.
+
+Both set `BM_TEST=1`, which enables a teleport/debug message so tests can place players, skip rooms and set boss health. **That hook does nothing in production** — it's gated on the env var.
 
 ## How it's built
 
-- `server.js` — authoritative game server. 30Hz simulation, 20Hz snapshots. Clients send *intent* only (movement keys, aim angle, "I swung"); the server owns position, damage, loot and bounty. A modified client can't teleport or hit through walls.
-- Vision culling happens server-side: you are only sent players within 900px, and anyone in a bush is withheld beyond 155px. The map isn't in the client's memory to be datamined — except the marked player, who is always sent.
-- `public/client.js` — canvas renderer with snapshot interpolation, fog of war, particles, screen shake, minimap.
-- Avatars are centre-cropped and downscaled to 128px JPEG in the browser before upload, so they cost ~6KB each and get relayed once, not per frame.
-
-## Tuning
-
-Everything that matters lives in the `CFG` object at the top of `server.js` — round length, bounty cycle, melee damage, backstab multiplier, respawn timer, loot count. Change a number, restart, play. That's the fastest way to find the feel you want.
+- `server.js` — authoritative simulation at 30Hz, snapshots at 20Hz. Clients send intent only (movement bits, aim angle, "I pressed Q"). Positions, damage, loot, boss AI and the run state machine all live here, so a modified client can't shoot through walls or hand itself protocols.
+- `data.js` — all the content: guns, agents, protocols, enemy archetypes. Tuning lives here, one file, plain numbers.
+- `public/client.js` — canvas renderer. Snapshot interpolation, baked floor layers per room, biome palettes, particles, screen shake, and VERITY's face.
+- Avatars are centre-cropped and downscaled to 128px JPEG in the browser, so they cost ~6KB and get relayed once, not per frame.
 
 ## Known rough edges
 
-- Movement is server-authoritative with no client-side prediction, so at high ping you'll feel a small delay before your ball moves. Fine on the same continent; add prediction if you go global.
-- No accounts, no persistence — lobbies vanish when empty.
-- No mobile controls yet (needs virtual sticks).
+- No client-side prediction, so movement has a small delay at high ping. Fine within a continent.
+- No mobile controls yet — needs virtual sticks.
+- Floors 2 and 3 reuse VERITY at higher tiers until the next boss exists.
