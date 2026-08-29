@@ -256,7 +256,12 @@ function applySnapshot(m) {
     const [eid, type, x, y, ang, hp, mhp, flash, mark, spawn] = a;
     eseen.add(eid);
     let e = S.enemies.get(eid);
-    if (!e) { e = { rx: x, ry: y, rang: ang }; S.enemies.set(eid, e); }
+    if (!e) { e = { rx: x, ry: y, rang: ang, lx: x, ly: y, flip: false, moving: false }; S.enemies.set(eid, e); }
+    // walk/idle animation and facing come from how the server moved it
+    const dx = x - e.lx, dy = y - e.ly;
+    e.moving = Math.hypot(dx, dy) > 1.1;
+    if (dx < -0.6) e.flip = true; else if (dx > 0.6) e.flip = false;
+    e.lx = x; e.ly = y;
     Object.assign(e, { eid, type, x, y, ang, hp, mhp, flash, mark, spawn });
     S.enemies.set(eid, e);
   }
@@ -543,8 +548,98 @@ const BIOME = {
 const biome = () => BIOME[(S.arena && S.arena.biome) || 'vault'] || BIOME.vault;
 
 let floorLayer = null, motes = [];
+const useAtlas = () => window.Atlas && Atlas.ready;
+
+// tint the dungeon tiles toward the biome so all three floors don't look alike
+const BIOME_TILE_TINT = {
+  vault: 'rgba(70,110,170,.16)',
+  overgrowth: 'rgba(70,150,80,.17)',
+  furnace: 'rgba(180,70,30,.18)',
+};
 
 function buildFloor() {
+  if (useAtlas()) return buildFloorTiles();
+  return buildFloorProcedural();
+}
+
+// ---------------------------------------------- tiled floor (real art path)
+function buildFloorTiles() {
+  const A = S.arena;
+  const B = biome();
+  const G = 32;                     // one 16px tile drawn at 2x
+  const c = document.createElement('canvas');
+  c.width = A.w; c.height = A.h;
+  const g = c.getContext('2d');
+  g.imageSmoothingEnabled = false;
+
+  g.fillStyle = '#0a0b0f';
+  g.fillRect(0, 0, A.w, A.h);
+
+  // weighted floor variety: mostly plain, occasional cracked or stained
+  for (let y = 0; y < A.h; y += G) {
+    for (let x = 0; x < A.w; x += G) {
+      const r = Math.random();
+      const name = r < 0.62 ? 'floor_1'
+        : r < 0.74 ? 'floor_2' : r < 0.82 ? 'floor_3'
+          : r < 0.88 ? 'floor_4' : r < 0.92 ? 'floor_5'
+            : r < 0.95 ? 'floor_6' : r < 0.98 ? 'floor_7' : 'floor_8';
+      Atlas.draw(g, name, x, y, 2);
+    }
+  }
+
+  // a light scattering of floor features — rare enough to stay interesting
+  const FEATURE = {
+    grate: 'hole', bones: 'skull',
+    puddle: A.biome === 'overgrowth' ? 'wall_goo_base' : 'hole',
+    rubble: null, ash: null, moss: null, root: null, pipe: null,
+    hazard: null, cable: null, bolt: null, seam: null,
+  };
+  let placed = 0;
+  for (const p of (A.props || [])) {
+    const name = FEATURE[p.k];
+    if (!name || placed >= 6 || Math.random() < 0.65) continue;
+    placed++;
+    Atlas.draw(g, name, Math.round(p.x / G) * G, Math.round(p.y / G) * G, 2);
+  }
+  // one ladder somewhere as a landmark
+  const lp = (A.props || [])[3];
+  if (lp) Atlas.draw(g, 'floor_ladder', Math.round(lp.x / G) * G, Math.round(lp.y / G) * G, 2);
+
+  // biome wash so the three floors read differently
+  g.globalCompositeOperation = 'overlay';
+  g.fillStyle = BIOME_TILE_TINT[A.biome] || BIOME_TILE_TINT.vault;
+  g.fillRect(0, 0, A.w, A.h);
+  g.globalCompositeOperation = 'multiply';
+  g.fillStyle = 'rgba(118,118,138,1)';
+  g.fillRect(0, 0, A.w, A.h);
+  g.globalCompositeOperation = 'lighter';
+  for (const L of A.lights) {
+    const rg = g.createRadialGradient(L.x, L.y, 1, L.x, L.y, L.r);
+    const c1 = L.h ? B.lamp : B.warm;
+    rg.addColorStop(0, `rgba(${c1[0]},${c1[1]},${c1[2]},.13)`);
+    rg.addColorStop(.5, `rgba(${c1[0]},${c1[1]},${c1[2]},.05)`);
+    rg.addColorStop(1, 'rgba(0,0,0,0)');
+    g.fillStyle = rg; g.beginPath(); g.arc(L.x, L.y, L.r, 0, TAU); g.fill();
+  }
+  g.globalCompositeOperation = 'source-over';
+
+  floorLayer = c;
+  seedMotes();
+}
+
+function seedMotes() {
+  const A = S.arena;
+  motes = [];
+  for (let i = 0; i < 70; i++) {
+    motes.push({
+      x: Math.random() * A.w, y: Math.random() * A.h,
+      r: 0.7 + Math.random() * 1.9, sp: 4 + Math.random() * 16,
+      a: Math.random() * TAU, ph: Math.random() * TAU,
+    });
+  }
+}
+
+function buildFloorProcedural() {
   const A = S.arena;
   if (!A) return;
   const B = biome();
@@ -617,16 +712,7 @@ function buildFloor() {
   }
   g.globalCompositeOperation = 'source-over';
   floorLayer = c;
-
-  // ---- dust motes drifting through the room
-  motes = [];
-  for (let i = 0; i < 70; i++) {
-    motes.push({
-      x: Math.random() * A.w, y: Math.random() * A.h,
-      r: 0.7 + Math.random() * 1.9, sp: 4 + Math.random() * 16,
-      a: Math.random() * TAU, ph: Math.random() * TAU,
-    });
-  }
+  seedMotes();
 }
 
 function drawProp(g, p, B) {
@@ -917,6 +1003,76 @@ function draw() {
 
 // ---------------------------------------------------------------- walls
 function drawWalls(A) {
+  if (useAtlas()) return drawWallsTiled(A);
+  return drawWallsProcedural(A);
+}
+
+// Tiled walls: brick face across the block, a capped lip along the top, and a
+// 32px skirt below so blocks read as solid volumes you stand behind.
+function drawWallsTiled(A) {
+  const G = 32;
+  ctx.imageSmoothingEnabled = false;
+
+  // shadows for the free-standing blocks
+  for (const w of A.walls) {
+    if (w.m === 'edge') continue;
+    ctx.fillStyle = 'rgba(0,0,0,.5)';
+    ctx.fillRect(w.x + 8, w.y + 14, w.w, w.h + 14);
+  }
+
+  for (const w of A.walls) {
+    if (w.m === 'crate') {
+      Atlas.drawSprite(ctx, 'crate', w.x + w.w / 2, w.y + w.h / 2 - 6, 48, false, 0.5);
+      continue;
+    }
+
+    const cols = Math.max(1, Math.round(w.w / G));
+    const rows = Math.max(1, Math.round(w.h / G));
+
+    // brick face
+    for (let r = 0; r < rows; r++) {
+      for (let c = 0; c < cols; c++) {
+        const x = w.x + c * G, y = w.y + r * G;
+        let name = 'wall_mid';
+        if (r === 0) name = c === 0 ? 'wall_top_left' : c === cols - 1 ? 'wall_top_right' : 'wall_top_mid';
+        Atlas.draw(ctx, name, x, y, 2);
+      }
+    }
+
+    // dressing on the taller pieces: banners, holes, goo
+    if (w.m !== 'edge' && rows >= 2 && cols >= 2) {
+      const key = (w.x * 31 + w.y * 17) % 100;
+      if (key < 22) {
+        const banner = ['wall_banner_red', 'wall_banner_blue', 'wall_banner_green', 'wall_banner_yellow'][key % 4];
+        Atlas.draw(ctx, banner, w.x + Math.floor(cols / 2) * G, w.y + G, 2);
+      } else if (key < 38) {
+        Atlas.draw(ctx, key % 2 ? 'wall_hole_1' : 'wall_hole_2', w.x + Math.floor(cols / 2) * G, w.y + G, 2);
+      } else if (key < 48 && A.biome === 'overgrowth') {
+        Atlas.draw(ctx, 'wall_goo', w.x + G, w.y + (rows - 1) * G, 2);
+      }
+    }
+
+    // skirt below the block, then the bottom lip
+    for (let c = 0; c < cols; c++) {
+      const x = w.x + c * G;
+      Atlas.draw(ctx, 'wall_mid', x, w.y + w.h, 2);
+      Atlas.draw(ctx, 'edge_down', x, w.y + w.h + G, 2);
+      Atlas.draw(ctx, 'edge_down', x + G / 2, w.y + w.h + G, 2);
+    }
+    ctx.fillStyle = 'rgba(0,0,0,.35)';
+    ctx.fillRect(w.x, w.y + w.h, w.w, G);
+  }
+
+  // columns tucked into the room corners
+  const T = 32;
+  for (const [cx, cy] of [[T * 2, T * 2], [A.w - T * 3, T * 2], [T * 2, A.h - T * 4], [A.w - T * 3, A.h - T * 4]]) {
+    Atlas.draw(ctx, 'column', cx, cy, 2);
+  }
+
+  drawLampFixtures(A, biome());
+}
+
+function drawWallsProcedural(A) {
   const B = biome();
 
   // cast shadows first so they never land on top of a neighbouring block
@@ -1049,6 +1205,35 @@ function drawDoors(A) {
     ctx.save();
     ctx.translate(dx, 0);
 
+    if (useAtlas()) {
+      // 16px door art drawn at 1.5x: 16 + 32 + 16 wide = 96, matching the gap
+      const s = 1.5;
+      ctx.imageSmoothingEnabled = false;
+      // the leaf straddles the 32px wall band; the arch sits just above it
+      const leafY = -14, leafH = 32 * s;
+      ctx.fillStyle = '#05070b';
+      ctx.fillRect(-W + 4, leafY, W * 2 - 8, leafH);
+      Atlas.draw(ctx, 'doors_frame_top', -W + 16 * s - 8 * s, leafY - 16 * s, s);
+      Atlas.draw(ctx, 'doors_leaf_' + (isOpen ? 'open' : 'closed'), -W + 8 * s, leafY, s);
+      Atlas.draw(ctx, 'doors_frame_left', -W - 8 * s, leafY, s);
+      Atlas.draw(ctx, 'doors_frame_right', W - 8 * s, leafY, s);
+      if (isOpen) {
+        const g = ctx.createLinearGradient(0, T, 0, T + 190);
+        g.addColorStop(0, info.c + '55');
+        g.addColorStop(1, info.c + '00');
+        ctx.fillStyle = g;
+        ctx.beginPath();
+        ctx.moveTo(-W + 6, T + 10); ctx.lineTo(W - 6, T + 10);
+        ctx.lineTo(W + 60, T + 190); ctx.lineTo(-W - 60, T + 190);
+        ctx.closePath(); ctx.fill();
+      } else {
+        ctx.fillStyle = `rgba(226,72,63,${.35 + .3 * Math.sin(S.t * 4)})`;
+        ctx.beginPath(); ctx.arc(0, T + 4, 4, 0, TAU); ctx.fill();
+      }
+      ctx.restore();
+      continue;
+    }
+
     // the opening itself
     ctx.fillStyle = '#05070b';
     ctx.fillRect(-W, 0, W * 2, T);
@@ -1143,6 +1328,15 @@ function drawZone(x, y, r, kind, t) {
 function drawPickup(type, x, y, wep) {
   const bob = Math.sin(S.t * 3 + x * .03) * 3;
   ctx.save(); ctx.translate(x, y + bob);
+  if (type === 'heal' && useAtlas()) {
+    ctx.imageSmoothingEnabled = false;
+    const g = ctx.createRadialGradient(0, 0, 2, 0, 0, 26);
+    g.addColorStop(0, 'rgba(226,72,63,.35)'); g.addColorStop(1, 'rgba(226,72,63,0)');
+    ctx.fillStyle = g; ctx.beginPath(); ctx.arc(0, 0, 26, 0, TAU); ctx.fill();
+    Atlas.drawSprite(ctx, 'flask_big_red', 0, 0, 34, false, 0.5);
+    ctx.restore();
+    return;
+  }
   if (type === 'heal') {
     ctx.fillStyle = 'rgba(63,214,168,.22)';
     ctx.beginPath(); ctx.arc(0, 0, 20, 0, TAU); ctx.fill();
@@ -1248,8 +1442,30 @@ function drawEnemy(e) {
     ctx.beginPath(); ctx.arc(0, 0, R + 7, 0, TAU); ctx.stroke();
   }
 
-  ctx.rotate(e.rang);
   const flash = e.flash > 0;
+
+  // ---- real sprite path
+  const spec = window.ENEMY_SPRITE && ENEMY_SPRITE[e.type];
+  if (useAtlas() && spec) {
+    ctx.imageSmoothingEnabled = false;
+    const name = Atlas.frame(spec.set, e.moving, S.t + e.eid * 0.13, spec.anim);
+    if (flash) ctx.filter = 'brightness(3) saturate(0)';
+    const drew = Atlas.drawSprite(ctx, name, 0, 0, spec.h, e.flip, spec.foot);
+    ctx.filter = 'none';
+    if (drew) {
+      if (e.hp < e.mhp) {
+        const bw = R * 2.1;
+        ctx.fillStyle = 'rgba(0,0,0,.65)';
+        ctx.fillRect(-bw / 2, -spec.h * spec.foot - 8, bw, 4);
+        ctx.fillStyle = '#e2483f';
+        ctx.fillRect(-bw / 2, -spec.h * spec.foot - 8, bw * (e.hp / e.mhp), 4);
+      }
+      ctx.restore();
+      return;
+    }
+  }
+
+  ctx.rotate(e.rang);
   const body = flash ? '#ffffff' : art.c;
 
   if (e.type === 'rusher') {
@@ -1601,3 +1817,12 @@ function vignette() {
 }
 
 resize();
+
+// Load the tileset if it's there. Everything has a code-art fallback, so a
+// missing file just means the game looks the way it did before.
+if (window.Atlas) {
+  Atlas.load().then(ok => {
+    console.log(ok ? 'tileset loaded' : 'no tileset at public/assets/tileset.png - using code art');
+    if (ok && S.arena) buildFloor();
+  });
+}

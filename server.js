@@ -71,12 +71,16 @@ function buildLayout() {
 // you descend. The biome drives colours, props and hazards on the client.
 const BIOMES = ['vault', 'overgrowth', 'furnace'];
 
+// Everything snaps to a 32px grid so a 16px tileset drawn at 2x lines up.
+const GRID = 32;
+const snap = v => Math.round(v / GRID) * GRID;
+
 function buildArena(index, kind, floor) {
   const big = kind === 'boss';
   const shop = kind === 'shop';
-  const w = big ? 1560 : shop ? 1220 : Math.round(rnd(1180, 1460));
-  const h = big ? 1080 : shop ? 840 : Math.round(rnd(840, 1040));
-  const T = 34;
+  const w = snap(big ? 1568 : shop ? 1216 : rnd(1184, 1440));
+  const h = snap(big ? 1088 : shop ? 832 : rnd(832, 1024));
+  const T = GRID;
   const biome = BIOMES[clamp(floor, 0, 2)];
 
   const walls = [
@@ -101,8 +105,8 @@ function buildArena(index, kind, floor) {
   const count = big ? 4 : shop ? 2 : 3 + ((Math.random() * 4) | 0);
   for (let i = 0; i < count; i++) {
     for (let tries = 0; tries < 60; tries++) {
-      const pw = rnd(70, big ? 130 : 210), ph = rnd(70, big ? 130 : 190);
-      const x = rnd(T + 90, w - T - 90 - pw), y = rnd(T + 130, h - T - 90 - ph);
+      const pw = snap(rnd(64, big ? 128 : 192)), ph = snap(rnd(64, big ? 128 : 192));
+      const x = snap(rnd(T + 96, w - T - 96 - pw)), y = snap(rnd(T + 128, h - T - 96 - ph));
       const cx = x + pw / 2, cy = y + ph / 2;
       if (d2(cx, cy, w / 2, h / 2) < (big ? 340 : 260) ** 2) continue;
       if (d2(cx, cy, w * 0.5, h - 130) < 200 * 200) continue;
@@ -124,10 +128,9 @@ function buildArena(index, kind, floor) {
       if (!ok) continue;
       const n = 1 + ((Math.random() * 3) | 0);
       for (let i = 0; i < n; i++) {
-        const s = rnd(38, 54);
-        const x = bx + rnd(0, 90), y = by + rnd(0, 90);
-        if (!clearOf(x, y, s, s, 14)) continue;
-        walls.push({ x, y, w: s, h: s, m: 'crate' });
+        const x = snap(bx + rnd(0, 96)), y = snap(by + rnd(0, 96));
+        if (!clearOf(x, y, GRID, GRID, 12)) continue;
+        walls.push({ x, y, w: GRID, h: GRID, m: 'crate' });
       }
     }
   }
@@ -135,7 +138,7 @@ function buildArena(index, kind, floor) {
   // ---- doors punched into the top wall
   const doorN = 3;
   const doors = [];
-  for (let i = 0; i < doorN; i++) doors.push(Math.round((w * (i + 1)) / (doorN + 1)));
+  for (let i = 0; i < doorN; i++) doors.push(snap((w * (i + 1)) / (doorN + 1)));
 
   // ---- floor decals (baked by the client)
   const decals = [];

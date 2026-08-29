@@ -47,6 +47,7 @@ async function advance(a, b, prefer) {
     a.send({ t: 'tp', x: target[0], y: target[1] });
     await wait(300);
   }
+  await wait(400);   // let a snapshot from the new room land before asserting
   return target[2];
 }
 
@@ -114,7 +115,9 @@ async function advance(a, b, prefer) {
   const took = await advance(a, b, 'protocol');
   check('walking into a door moves the squad on', a.room.index === 1, a.room.index);
   if (took === 'protocol') {
-    check('the protocol door offers three upgrades', a.me().ch && a.me().ch.length === 3, a.me().ch && a.me().ch.length);
+    check('the protocol door offers three upgrades', !!a.me().ch && a.me().ch.length === 3, a.me().ch && a.me().ch.length);
+  }
+  if (took === 'protocol' && a.me().ch) {
     const pick = a.me().ch[0];
     a.send({ t: 'choose', id: pick.id });
     await wait(300);
