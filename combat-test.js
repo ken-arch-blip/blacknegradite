@@ -2,7 +2,18 @@
 'use strict';
 const WebSocket = require('ws');
 
+const http = require('http');
 const URL = process.env.WSURL || 'ws://localhost:3000';
+const HTTP = process.env.HTTPURL || 'http://localhost:3000';
+
+function head(pathname) {
+  return new Promise((resolve, reject) => {
+    http.get(HTTP + pathname, res => {
+      res.resume();
+      resolve({ status: res.statusCode, cache: res.headers['cache-control'] || '' });
+    }).on('error', reject);
+  });
+}
 const wait = ms => new Promise(r => setTimeout(r, ms));
 
 function client(name) {
@@ -66,6 +77,14 @@ async function advance(a, b, prefer) {
   b.send({ t: 'join', code: a.code, name: 'Kai' });
   await wait(250);
 
+  // a browser must never be able to run a mix of old and new files
+  for (const f of ['/index.html', '/client.js', '/style.css', '/atlas.js', '/audio.js']) {
+    const r = await head(f);
+    check(`${f} is served and revalidates`, r.status === 200 && /no-cache/.test(r.cache), r);
+  }
+  const png = await head('/assets/tileset.png');
+  check('the tileset may still be cached hard', /max-age=\d+/.test(png.cache), png);
+
   check('catalog reaches the client', !!a.catalog && Object.keys(a.catalog.agents).length === 4,
     a.catalog && Object.keys(a.catalog.agents));
 
@@ -82,6 +101,7 @@ async function advance(a, b, prefer) {
   check('enemies spawn in a fight room', a.snap.es.length > 0, a.snap.es.length);
   check('starting weapon is the Classic', a.self().w === 'classic', a.self().w);
   check('magazine matches the weapon', a.me().mag === 12, a.me().mag);
+  check('the run starts you with credits', a.me().cr === 120, a.me().cr);
 
   // ---- shooting
   const before = a.snap.es[0];

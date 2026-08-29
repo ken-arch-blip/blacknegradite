@@ -528,14 +528,30 @@ const canvas = $('game');
 const ctx = canvas.getContext('2d');
 let DPR = 1, VW = 0, VH = 0;
 
+// The canvas must never take its size from its own layout box — the box comes
+// from the width/height attributes when CSS has not sized it, so reading it
+// back feeds the canvas into itself and it doubles (or collapses) every call.
+// Size from the viewport instead and pin the layout size inline, which makes
+// the renderer immune to a stylesheet that failed to load.
 function resize() {
   DPR = Math.min(window.devicePixelRatio || 1, 2);
-  VW = canvas.clientWidth; VH = canvas.clientHeight;
+  const host = canvas.parentElement;
+  let w = host ? host.clientWidth : 0;
+  let h = host ? host.clientHeight : 0;
+  if (w < 40 || h < 40) { w = window.innerWidth; h = window.innerHeight; }
+  VW = clamp(Math.round(w), 320, 4096);
+  VH = clamp(Math.round(h), 240, 2160);
+  canvas.style.width = VW + 'px';
+  canvas.style.height = VH + 'px';
   canvas.width = Math.round(VW * DPR);
   canvas.height = Math.round(VH * DPR);
   ctx.setTransform(DPR, 0, 0, DPR, 0, 0);
+  invalidateScaled();
 }
 window.addEventListener('resize', resize);
+if (window.ResizeObserver) {
+  try { new ResizeObserver(() => resize()).observe(document.getElementById('screen-game')); } catch (e) {}
+}
 
 window.addEventListener('keydown', e => {
   if (!$('screen-game').classList.contains('active')) return;
@@ -1023,7 +1039,16 @@ const DBG = (window.__DBG = { skip: {} });
 
 function draw() {
   const A = S.arena;
-  ctx.clearRect(0, 0, VW, VH);
+
+  // a missed resize must never leave a stretched or stale-sized canvas
+  if (Math.abs(window.innerWidth - VW) > 2 || Math.abs(window.innerHeight - VH) > 2) resize();
+  if (VW < 40 || VH < 40) return;
+
+  // clear the whole backing store, not a transform-dependent slice of it
+  ctx.save();
+  ctx.setTransform(1, 0, 0, 1, 0, 0);
+  ctx.clearRect(0, 0, canvas.width, canvas.height);
+  ctx.restore();
 
   // fit the whole room on screen — Soul Knight reads the same way
   const availW = VW - 36, availH = VH - 150;

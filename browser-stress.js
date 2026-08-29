@@ -62,6 +62,28 @@ const check = (label, cond, extra) => {
     });
   }
 
+  // --- regression: the canvas must not resize itself off a broken stylesheet.
+  // Reading its own layout box fed the width/height attributes back into
+  // themselves, so the canvas doubled every resize and the scene smeared into
+  // a staircase of half-cleared frames.
+  const sizeProbe = await host.evaluate(async () => {
+    const c = document.getElementById('game');
+    const st = document.createElement('style');
+    st.textContent = '#game{width:auto !important;height:auto !important}';
+    document.head.appendChild(st);
+    const seen = [];
+    for (let i = 0; i < 5; i++) {
+      window.dispatchEvent(new Event('resize'));
+      await new Promise(r => setTimeout(r, 120));
+      seen.push([c.width, c.height, VW, VH]);
+    }
+    st.remove();
+    window.dispatchEvent(new Event('resize'));
+    return seen;
+  });
+  const stable = sizeProbe.every(v => v[0] === sizeProbe[0][0] && v[1] === sizeProbe[0][1] && v[2] > 100 && v[3] > 100);
+  check('canvas size survives a broken stylesheet', stable, sizeProbe);
+
   const framesBefore = await host.evaluate(() => window.__frames);
   const tBefore = await host.evaluate(() => S.t);
 

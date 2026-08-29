@@ -136,6 +136,14 @@ Visually everything is built from one part: a notched plate with clipped corners
 
 One thing worth knowing if you extend it: **do not put `backdrop-filter` on HUD elements.** It looks lovely and it forces the compositor to re-blur the live canvas behind every plate, every frame — it cut the frame rate from 60 to 28 on its own. The plates are near-opaque instead.
 
+## If the game ever looks wrong after an update
+
+Two things used to make that happen, both fixed:
+
+**Stale files.** Static assets were served with a one-hour cache, so after a code change a browser could end up running new HTML against an old stylesheet — half the HUD unstyled, elements missing. HTML, JS and CSS now revalidate on every load (`Cache-Control: no-cache`), and the asset links carry a `?v=` so any copy already cached from the old header is bypassed. Only the tileset image is cached hard. If you deploy an update and something still looks off, a hard refresh (Ctrl/Cmd+Shift+R) clears it.
+
+**The canvas resizing itself.** `resize()` read `canvas.clientWidth`, but when CSS hasn't sized a canvas its layout box comes *from its own width/height attributes* — so writing the attributes changed what the next read returned. Every resize doubled the canvas (or collapsed it to nothing), the clear only covered part of the growing surface, and the scene smeared into a staircase of half-erased frames. It now sizes from the viewport, pins the layout size inline, clamps to sane bounds, clears the entire backing store, and re-checks the size each frame. A test sabotages the stylesheet and asserts the canvas holds steady.
+
 ## Performance and stability
 
 An earlier build stuttered badly and could lock up when an ability was used. Both are fixed, and each fix has a test guarding it.

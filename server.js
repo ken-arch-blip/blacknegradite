@@ -1485,7 +1485,17 @@ function snapshot(room) {
 
 // ------------------------------------------------------------ networking
 const app = express();
-app.use(express.static(path.join(__dirname, 'public'), { maxAge: '1h' }));
+// Markup, scripts and styles must revalidate on every load. Caching them for
+// an hour meant a code change could leave a browser running a mix of old and
+// new files, which looks like the game is broken for no reason.
+app.use(express.static(path.join(__dirname, 'public'), {
+  etag: true,
+  lastModified: true,
+  setHeaders(res, filePath) {
+    if (/\.(html|js|css)$/i.test(filePath)) res.setHeader('Cache-Control', 'no-cache');
+    else res.setHeader('Cache-Control', 'public, max-age=86400');
+  },
+}));
 app.get('/health', (_req, res) => res.json({ ok: true, rooms: rooms.size }));
 
 const server = http.createServer(app);
