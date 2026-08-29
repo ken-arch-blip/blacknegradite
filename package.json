@@ -1,0 +1,21 @@
+{
+  "name": "blackmark",
+  "version": "1.0.0",
+  "description": "Top-down 2D melee extraction PvP. Grab loot, get out alive, survive the bounty on your head.",
+  "main": "server.js",
+  "scripts": {
+    "start": "node server.js",
+    "dev": "node server.js"
+  },
+  "engines": {
+    "node": ">=18"
+  },
+  "dependencies": {
+    "express": "^4.19.2",
+    "ws": "^8.18.0"
+  },
+  "license": "MIT",
+  "devDependencies": {
+    "playwright": "^1.62.1"
+  }
+}
