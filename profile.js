@@ -57,7 +57,7 @@ const wait = ms => new Promise(r => setTimeout(r, ms));
       await new Promise(r2 => setTimeout(r2, 2200));
       return {
         fps: Math.round((window.__frames - f0) / ((performance.now() - t0) / 1000)),
-        bullets: S.snap ? S.snap.bs.length : 0,
+        bullets: S.bullets.size,
         floaters: S.floaters.length, particles: S.particles.length,
         enemies: S.enemies.size,
       };

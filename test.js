@@ -127,8 +127,10 @@ const wait = ms => new Promise(r => setTimeout(r, ms));
   await wait(350);
   await host.screenshot({ path: 'shot-verity-charge.png' });
 
-  // protocol picker
+  // protocol picker — drop the socket first so an incoming snapshot does not
+  // immediately close the overlay again
   await host.evaluate(() => {
+    S.ws.close();
     S.me.ch = [
       { id: 'crit', name: 'Weak Point', blurb: '+12% crit chance (crits deal double)', rarity: 2 },
       { id: 'double', name: 'Twin Barrel', blurb: 'Fire one extra round per shot, wider spread', rarity: 3 },
@@ -136,8 +138,24 @@ const wait = ms => new Promise(r => setTimeout(r, ms));
     ];
     openChoices(S.me.ch);
   });
-  await wait(500);
+  await wait(600);
   await host.screenshot({ path: 'shot-protocol.png' });
+
+  // results screen
+  await host.evaluate(() => {
+    renderResults({
+      won: true, rooms: 14, kills: 212, time: 902,
+      players: [
+        { id: 1, name: 'Vex', pfp: null, agent: 'sova', kills: 121, credits: 1400, weapon: 'vandal',
+          protocols: [{ id: 'crit', n: 3 }, { id: 'rapid', n: 2 }, { id: 'pierce', n: 1 }] },
+        { id: 2, name: 'Kai', pfp: null, agent: 'sage', kills: 91, credits: 900, weapon: 'judge',
+          protocols: [{ id: 'plate', n: 4 }, { id: 'vamp', n: 2 }] },
+      ],
+    });
+    show('results');
+  });
+  await wait(600);
+  await host.screenshot({ path: 'shot-results.png' });
 
   await browser.close();
   if (errs.length) {

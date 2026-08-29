@@ -109,7 +109,7 @@ const check = (label, cond, extra) => {
 
   const after = await host.evaluate(() => ({
     frames: window.__frames, worst: window.__worst, t: S.t,
-    bullets: S.snap ? S.snap.bs.length : -1,
+    bullets: S.bullets.size,
     zones: S.snap ? S.snap.zn.length : -1,
     particles: S.particles.length, floaters: S.floaters.length,
     hasArena: !!S.arena,
@@ -176,7 +176,7 @@ const check = (label, cond, extra) => {
   let peakBullets = 0;
   while (Date.now() - floodStart < 6000) {
     await host.evaluate(() => sendMsg({ t: 'tp', bossstate: 'spiral' }));
-    const n = await host.evaluate(() => (S.snap ? S.snap.bs.length : 0));  // eslint-disable-line
+    const n = await host.evaluate(() => (S.bullets.size));  // eslint-disable-line
     if (n > peakBullets) peakBullets = n;
     await wait(400);
   }
@@ -185,7 +185,7 @@ const check = (label, cond, extra) => {
     let peak = 0;
     for (let i = 0; i < 30; i++) {
       await new Promise(r => setTimeout(r, 100));
-      const n = S.snap ? S.snap.bs.length : 0;
+      const n = S.bullets.size;
       if (n > peak) peak = n;
     }
     return {

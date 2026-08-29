@@ -126,11 +126,21 @@
   <canvas id="game"></canvas>
 
   <div id="hud">
-    <!-- top -->
-    <div class="hud-top">
-      <div class="hud-chip room"><span class="lbl">room</span><span class="mono" id="hudRoom">1/14</span></div>
-      <div class="hud-chip wave" id="hudWave"><span class="lbl">wave</span><span class="mono" id="hudWaveN">1/2</span></div>
+    <!-- run status lives top-left; the centre of the screen stays clear -->
+    <div class="hud-run">
+      <div class="run-plate">
+        <span class="rp-biome" id="hudBiome">THE VAULT</span>
+        <span class="rp-room mono" id="hudRoom">1/14</span>
+        <div class="rp-track"><i id="runProgress"></i></div>
+      </div>
+      <div class="wave-plate" id="hudWave">
+        <span class="wp-dot"></span><span class="lbl">wave</span><span class="mono" id="hudWaveN">1/2</span>
+      </div>
     </div>
+
+    <button id="muteBtn" title="Mute (M)" aria-label="Mute">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 9v6h4l5 4V5L8 9H4z"/><path class="wave1" d="M16.5 8.5a5 5 0 0 1 0 7"/><path class="wave2" d="M19 6a9 9 0 0 1 0 12"/><path class="slash" d="M4 20 20 4"/></svg>
+    </button>
 
     <div id="bossBar" class="hidden">
       <div class="bb-top"><span class="bb-name" id="bossName">VERITY</span><span class="bb-phase mono" id="bossPhase">PHASE 1</span></div>
@@ -139,25 +149,35 @@
 
     <!-- bottom left: vitals + abilities -->
     <div class="hud-left">
-      <div class="agent-card">
-        <div class="agent-ball" id="agentBall"></div>
+      <div class="vitals-plate">
+        <div class="agent-ball" id="agentBall"><span class="ab-ring"></span></div>
         <div class="bars">
-          <div class="bar hp"><i id="hpFill"></i><span class="mono" id="hpTxt">100</span></div>
-          <div class="bar sh"><i id="shFill"></i><span class="mono" id="shTxt">50</span></div>
+          <div class="bar hp"><i id="hpFill"></i><u class="seg"></u><span class="mono" id="hpTxt">100</span></div>
+          <div class="bar sh"><i id="shFill"></i><u class="seg"></u><span class="mono" id="shTxt">50</span></div>
         </div>
       </div>
       <div class="skills">
-        <div class="skill" id="skillAb"><b id="abKey">Q</b><span id="abName">Updraft</span><i class="cd" id="abCd"></i></div>
-        <div class="skill ult" id="skillUlt"><b>F</b><span id="ultName">Bladestorm</span><i class="cd" id="ultCd"></i><em class="mono" id="ultTxt">0/10</em></div>
+        <button class="skill" id="skillAb" tabindex="-1">
+          <i class="sweep"></i>
+          <b class="key">Q</b>
+          <span class="sk-name" id="abName">Updraft</span>
+        </button>
+        <button class="skill ult" id="skillUlt" tabindex="-1">
+          <i class="sweep"></i>
+          <b class="key">F</b>
+          <span class="sk-name" id="ultName">Bladestorm</span>
+          <em class="mono" id="ultTxt">0/10</em>
+        </button>
       </div>
     </div>
 
     <!-- bottom right: weapon + credits -->
     <div class="hud-right">
-      <div class="credits"><span class="lbl">credits</span><b class="mono" id="hudCredits">0</b></div>
-      <div class="weapon">
+      <div class="credit-chip"><span class="lbl">cr</span><b class="mono" id="hudCredits">0</b></div>
+      <div class="weapon-plate">
         <span class="wname" id="wepName">Classic</span>
         <div class="ammo"><b class="mono" id="ammoNow">12</b><span class="mono" id="ammoMag">/12</span></div>
+        <div class="magbar"><i id="magFill"></i></div>
         <div class="reload hidden" id="reloadWrap"><i id="reloadFill"></i><span>RELOADING</span></div>
       </div>
     </div>
@@ -203,6 +223,7 @@
 </section>
 
 <script src="atlas.js"></script>
+<script src="audio.js"></script>
 <script src="client.js"></script>
 </body>
 </html>

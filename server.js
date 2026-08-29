@@ -14,7 +14,7 @@ const PORT = process.env.PORT || 3000;
 
 const CFG = {
   TICK_HZ: 30,
-  SNAP_HZ: 20,
+  SNAP_HZ: 30,
   PLAYER_R: 17,
   BASE_SPEED: 240,
   DASH_SPEED: 900,
@@ -231,6 +231,7 @@ function makeRoom(code) {
     phase: 'fight',            // fight | clear | moving | shop
     layout: null, index: 0, arena: null,
     enemies: [], bullets: [], zones: [], pickups: [], portals: [], shop: [],
+    newBullets: [], deadBullets: [],
     boss: null, nextEid: 1, nextBid: 1, nextPid: 1,
     spawnQueue: [], waveT: 0, wave: 0, waves: 0,
     countdown: 0, chosenPortal: null,
@@ -344,6 +345,7 @@ function nextRoom(room) {
   const arena = buildArena(room.index, slot.kind, slot.floor);
   room.arena = arena;
   room.enemies = []; room.bullets = []; room.zones = []; room.pickups = []; room.portals = []; room.shop = [];
+  room.newBullets = []; room.deadBullets = [];
   room.boss = null;
   room.countdown = 0; room.chosenPortal = null;
   room.evq.length = 0;                       // no stale effects in the new room
@@ -659,7 +661,17 @@ function spawnBullet(room, b) {
   b.life = b.life || 2.2;
   b.hits = null;
   b.pierce = b.pierce || 0;
+  b.bid = room.nextBid++;
   room.bullets.push(b);
+  room.newBullets.push(b);
+}
+
+// every removal is announced so the client can drop its copy
+function killBullet(room, i) {
+  const b = room.bullets[i];
+  room.bullets.splice(i, 1);
+  room.deadBullets.push(b.bid);
+  if (room.deadBullets.length > 400) room.deadBullets.shift();
 }
 
 function updateBullets(room, dt) {
@@ -668,11 +680,11 @@ function updateBullets(room, dt) {
     const b = room.bullets[i];
     b.life -= dt;
     b.x += b.vx * dt; b.y += b.vy * dt;
-    if (b.life <= 0 || b.x < 0 || b.y < 0 || b.x > a.w || b.y > a.h) { room.bullets.splice(i, 1); continue; }
+    if (b.life <= 0 || b.x < 0 || b.y < 0 || b.x > a.w || b.y > a.h) { killBullet(room, i); continue; }
 
     let hitWall = false;
     for (const w of a.walls) if (circleHitsRect(b.x, b.y, b.r, w)) { hitWall = true; break; }
-    if (hitWall) { room.bullets.splice(i, 1); continue; }
+    if (hitWall) { killBullet(room, i); continue; }
 
     if (b.team === 0) {
       // player bullet -> enemies and boss
@@ -692,13 +704,13 @@ function updateBullets(room, dt) {
         hitBoss(room, b);
         if (b.pierce > 0) b.pierce--; else done = true;
       }
-      if (done) { room.bullets.splice(i, 1); continue; }
+      if (done) { killBullet(room, i); continue; }
     } else {
       for (const p of room.players.values()) {
         if (p.out || p.downed || p.invuln > 0) continue;
         if (d2(b.x, b.y, p.x, p.y) < (b.r + CFG.PLAYER_R) ** 2) {
           damagePlayer(room, p, b.dmg, b.x, b.y);
-          room.bullets.splice(i, 1);
+          killBullet(room, i);
           break;
         }
       }
@@ -1396,7 +1408,16 @@ function snapshot(room) {
     Math.round(e.hp), e.maxHp, +e.flash.toFixed(2), e.markT > 0 ? 1 : 0,
     +Math.max(0, e.spawnT).toFixed(2),
   ]);
-  const bs = room.bullets.map(b => [Math.round(b.x), Math.round(b.y), b.team, b.r, b.kind || 0]);
+  // bn = bullets born since the last snapshot, bd = the ones that died.
+  // Between those two lists the client runs them itself.
+  const bn = room.newBullets.map(b => [
+    b.bid, Math.round(b.x), Math.round(b.y),
+    Math.round(b.vx), Math.round(b.vy),
+    b.team, b.r, b.kind || 0, +b.life.toFixed(2),
+  ]);
+  const bd = room.deadBullets.slice();
+  room.newBullets.length = 0;
+  room.deadBullets.length = 0;
   const zn = room.zones.map(z => (z.kind === 'beam'
     ? [Math.round(z.x), Math.round(z.y), Math.round(z.r), 'beam', +z.t.toFixed(2), +z.ang.toFixed(2), Math.round(z.prog * z.len)]
     : [Math.round(z.x), Math.round(z.y), Math.round(z.r), z.kind, +z.t.toFixed(2)]));
@@ -1429,7 +1450,7 @@ function snapshot(room) {
   // big JSON.stringify per tick instead of four.
   const shared = {
     t: 's', ph: room.phase, idx: room.index, tot: room.layout.length,
-    ps, es, bs, zn, pk, boss,
+    ps, es, bn, bd, zn, pk, boss,
     po: room.portals.map(x => [Math.round(x.x), Math.round(x.y), x.kind]),
     cd: room.countdown > 0 ? +room.countdown.toFixed(1) : 0,
     sh: room.shop.map(s => [s.i, Math.round(s.x), Math.round(s.y), s.kind, s.name, s.cost, s.sold ? 1 : 0, s.blurb]),

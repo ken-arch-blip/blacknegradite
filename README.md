@@ -115,6 +115,27 @@ node run-browser-stress.js  # ability-ring regression, frozen-loop detection,
 node run-profile.js         # bisects frame cost by disabling each draw stage
 ```
 
+`run-profile.js` earns its keep: it caught both the `backdrop-filter` regression above and an earlier "optimisation" of mine that made things worse. Measure, don't guess.
+
+## Sound
+
+Every sound is synthesised at runtime with WebAudio — no audio files, no extra requests, nothing to 404. `public/audio.js` builds each effect from oscillators and filtered noise: gunfire has a different character per weapon, hits and crits are distinct, VERITY has its own low roar and phase-change hit, and the UI has click and confirm tones. Sounds are throttled per type and voice-capped so a held Odin can't turn into a wall of noise.
+
+Browsers block audio until the first gesture, so the context is created lazily on the first click or keypress. Mute with the button top-right or the **M** key; the choice is remembered. If a machine has no audio device the whole thing fails silently and the game plays on.
+
+## Interface
+
+Redesigned against standard HUD practice — primary state in the corners, the centre of the screen kept clear, and numbers backed up by something you can read at a glance:
+
+- **Top-left** is run status: biome, room count, and a progress rail. Wave counter sits under it, only while a fight is live.
+- **Top-centre** carries nothing but VERITY's health bar, and only during a boss.
+- **Bottom-left** is your body: hex agent portrait tinted to your agent, plus segmented health and shield bars — chunks read faster under pressure than a smooth bar. Abilities are keycap tiles with a radial cooldown sweep; the ultimate pulses when it's up and plays a tone the moment it charges.
+- **Bottom-right** is your gun: name, big ammo count, and a segmented magazine strip so you can read your rounds without reading digits. Credits are demoted to a small chip, since they're tertiary.
+
+Visually everything is built from one part: a notched plate with clipped corners, an accent spine in the relevant colour, and faint scanlines. Agent cards, protocol cards, roster tiles, buttons, inputs and the results rows all use it, so the menus and the HUD read as one system rather than a pile of rounded rectangles.
+
+One thing worth knowing if you extend it: **do not put `backdrop-filter` on HUD elements.** It looks lovely and it forces the compositor to re-blur the live canvas behind every plate, every frame — it cut the frame rate from 60 to 28 on its own. The plates are near-opaque instead.
+
 ## Performance and stability
 
 An earlier build stuttered badly and could lock up when an ability was used. Both are fixed, and each fix has a test guarding it.
@@ -125,7 +146,11 @@ An earlier build stuttered badly and could lock up when an ability was used. Bot
 
 - Every shot, hit, wall spark and enemy shot was its own websocket frame — about 200 messages a second across four players. Events now ride inside the next snapshot, damage numbers are aggregated per target per snapshot, and cosmetic events are dropped first if a frame gets busy. Bandwidth went from **62 KB/s to 20 KB/s per client**.
 - SIGHT's ultimate was 78 `setTimeout` calls each pushing a damage zone. They piled up past 120 live zones, leaked across room transitions, and hammered both the server and the renderer. It is now three beam entities advanced by the tick, and all zone creation goes through a hard cap.
-- Each bullet built a radial gradient every frame. Bullet sprites are now baked once per (team, kind, radius) and blitted; walls, floors and lamp cones are baked per room and pre-scaled to their on-screen size so nothing arena-sized gets rescaled per frame.
+- Each bullet built a radial gradient every frame. Bullet sprites are now baked once per kind and blitted; walls, floors and lamp cones are baked per room and pre-scaled to their on-screen size so nothing arena-sized gets rescaled per frame.
+
+**Choppy motion.** Bullets were drawn straight from snapshot positions, so they jumped once per snapshot instead of moving every frame — visibly stepping, especially on fast rounds. The server now sends only bullet *births and deaths* with velocity, and the client flies them itself at frame rate. Straight lines, so the simulation matches exactly, and the client culls on wall impact locally so nothing appears to pass through a wall while waiting for confirmation. Snapshots also moved from 20Hz to 30Hz, position interpolation was tightened, and sprite animation came off 8fps, which had been reading as "on twos".
+
+Bullets are drawn as **tracers** now — a hot head with a streak fading out behind it, oriented along travel — instead of round glows floating in place. VERITY's projectiles stay legible orbs, because you have to dodge those.
 
 Measured on the profiler: **60 fps with ~80 bullets on screen during VERITY's phase-3 bullet hell**, and disabling any single draw stage changes nothing — the renderer is no longer the bottleneck. Particles, floaters and rings all have hard caps so no effect can snowball.
 

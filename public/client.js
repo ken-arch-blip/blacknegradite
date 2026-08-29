@@ -23,6 +23,7 @@ const S = {
   ents: new Map(),          // smoothed player render entities
   enemies: new Map(),
   arena: null, snap: null, me: null, boss: null, bossR: null,
+  bullets: new Map(),
   phase: 'fight', roomIdx: 0, roomTot: 14,
   particles: [], floaters: [], rings: [],
   shake: 0, t: 0, pfpData: null,
@@ -32,6 +33,7 @@ const S = {
 };
 
 const AGENT_KEYS = ['jett', 'sage', 'sova', 'phoenix'];
+const skillWasReady = { ab: false, ult: false };
 
 // ============================================================ AVATAR UPLOAD
 const pctx = $('pfpPreview').getContext('2d');
@@ -107,6 +109,11 @@ $('joinForm').onsubmit = e => {
     sendMsg({ t: 'agent', id: S.agent });
   });
 };
+const muteBtn = $('muteBtn');
+function syncMute() { muteBtn.classList.toggle('muted', Sfx.muted); }
+muteBtn.onclick = () => { Sfx.toggle(); syncMute(); if (!Sfx.muted) Sfx.ui(); };
+syncMute();
+
 $('btnStart').onclick = () => sendMsg({ t: 'start' });
 $('btnAgain').onclick = () => sendMsg({ t: 'again' });
 $('btnCopy').onclick = () => {
@@ -142,9 +149,9 @@ function handle(m) {
       break;
     case 'room':
       S.arena = m.arena; S.roomIdx = m.index; S.roomTot = m.total;
-      S.ents.clear(); S.enemies.clear(); S.bossR = null;
+      S.ents.clear(); S.enemies.clear(); S.bullets.clear(); S.bossR = null;
       buildFloor();
-      $('hudRoom').previousElementSibling.textContent = biome().name;
+      $('hudBiome').textContent = biome().name;
       $('bossBar').classList.toggle('hidden', m.kind !== 'boss');
       break;
     case 's':
@@ -155,7 +162,7 @@ function handle(m) {
       break;
     case 'ev': onEvent(m); break;
     case 'evb': for (let i = 0; i < m.ev.length; i++) onEvent(m.ev[i]); break;
-    case 'runover': renderResults(m); show('results'); break;
+    case 'runover': renderResults(m); show('results'); if (m.won) Sfx.win(); else Sfx.fail(); break;
     case 'tolobby': show('lobby'); break;
     case 'err': $('menuErr').textContent = m.m; break;
   }
@@ -273,6 +280,20 @@ function applySnapshot(m) {
   }
   for (const id of [...S.enemies.keys()]) if (!eseen.has(id)) S.enemies.delete(id);
 
+  // bullets: the server only tells us about births and deaths, we run the
+  // flight ourselves so they move at frame rate rather than snapshot rate
+  if (m.bn) {
+    for (let i = 0; i < m.bn.length; i++) {
+      const b = m.bn[i];
+      S.bullets.set(b[0], {
+        x: b[1], y: b[2], vx: b[3], vy: b[4],
+        team: b[5], r: b[6], kind: b[7], life: b[8],
+        ang: Math.atan2(b[4], b[3]), age: 0,
+      });
+    }
+  }
+  if (m.bd) for (let i = 0; i < m.bd.length; i++) S.bullets.delete(m.bd[i]);
+
   // boss
   S.boss = m.boss;
   if (m.boss) {
@@ -289,6 +310,7 @@ function updateHUD(m) {
   if (agent) document.documentElement.style.setProperty('--ac', agent.color);
 
   $('hudRoom').textContent = `${m.idx + 1}/${m.tot}`;
+  $('runProgress').style.width = ((m.idx / Math.max(1, m.tot - 1)) * 100) + '%';
   $('hudWave').classList.toggle('hidden', !(m.wv && m.wv[1] && m.ph === 'fight' && !m.boss));
   if (m.wv) $('hudWaveN').textContent = `${m.wv[0]}/${m.wv[1]}`;
 
@@ -308,13 +330,21 @@ function updateHUD(m) {
     $('abName').textContent = agent.ability.name;
     $('ultName').textContent = agent.ult.name;
   }
+  // cooldowns read as a radial sweep rather than a rectangle filling up
   const abPct = me.abm > 0 ? clamp(me.ab / me.abm, 0, 1) : 0;
-  $('abCd').style.height = (abPct * 100) + '%';
-  $('skillAb').classList.toggle('ready', me.ab <= 0);
+  $('skillAb').querySelector('.sweep').style.setProperty('--p', (abPct * 100) + '%');
+  const abReady = me.ab <= 0;
+  if (abReady && !skillWasReady.ab) Sfx.ui();
+  skillWasReady.ab = abReady;
+  $('skillAb').classList.toggle('ready', abReady);
+
   const ultPct = 1 - clamp(me.uc / me.um, 0, 1);
-  $('ultCd').style.height = (ultPct * 100) + '%';
+  $('skillUlt').querySelector('.sweep').style.setProperty('--p', (ultPct * 100) + '%');
   $('ultTxt').textContent = `${Math.floor(me.uc)}/${me.um}`;
-  $('skillUlt').classList.toggle('ready', me.uc >= me.um);
+  const ultReady = me.uc >= me.um;
+  if (ultReady && !skillWasReady.ult) Sfx.uiBig();
+  skillWasReady.ult = ultReady;
+  $('skillUlt').classList.toggle('ready', ultReady);
 
   // weapon
   const w = S.catalog && my ? S.catalog.weapons[my.w] : null;
@@ -322,6 +352,7 @@ function updateHUD(m) {
   $('ammoNow').textContent = me.ammo;
   $('ammoMag').textContent = '/' + me.mag;
   $('ammoNow').parentElement.classList.toggle('low', me.ammo <= Math.max(1, me.mag * 0.25));
+  $('magFill').style.width = clamp((me.ammo / Math.max(1, me.mag)) * 100, 0, 100) + '%';
   const rl = me.rl > 0;
   $('reloadWrap').classList.toggle('hidden', !rl);
   if (rl && w) $('reloadFill').style.width = (100 * (1 - me.rl / (w.reload))) + '%';
@@ -383,44 +414,55 @@ function openChoices(list) {
 function onEvent(m) {
   switch (m.kind) {
     case 'banner': showBanner(m.text, m.sub, m.tone); break;
+    case 'shot': muzzle(m.x, m.y, m.a, m.k); Sfx.shot(m.k); break;
     case 'dmg':
+      Sfx.hit(m.c);
       if (S.floaters.length < MAX_FLOATERS) {
         S.floaters.push({ x: m.x, y: m.y, text: String(m.v), color: m.c ? '#ffd484' : '#ffffff', life: 0.75, vy: -50, big: !!m.c });
       }
       break;
-    case 'die': burst(m.x, m.y, m.c || '#e6b450', 16); break;
+    case 'die': burst(m.x, m.y, m.c || '#e6b450', 16); Sfx.kill(); break;
     case 'spark': burst(m.x, m.y, m.k ? '#ffb0a8' : '#ffe6a8', 4, 90); break;
-    case 'shot': muzzle(m.x, m.y, m.a, m.k); break;
-    case 'phit': if (m.id === S.id) S.shake = Math.max(S.shake, 7); burst(m.x, m.y, '#ff6b60', 8); break;
-    case 'down': addFeed(`<b>${esc(m.name)}</b> is down`, 'blood'); break;
+
+    case 'phit':
+      if (m.id === S.id) { S.shake = Math.max(S.shake, 7); Sfx.hurt(); }
+      burst(m.x, m.y, '#ff6b60', 8);
+      break;
+    case 'down': addFeed(`<b>${esc(m.name)}</b> is down`, 'blood'); Sfx.down(); break;
     case 'revived': addFeed(`<b>${esc(m.name)}</b> back up`, 'jade'); break;
     case 'out': addFeed(`<b>${esc(m.name)}</b> bled out`, 'blood'); break;
     case 'wave': addFeed(`Wave <b>${m.n}</b> of ${m.of}`, 'gold'); break;
-    case 'clear': break;
-    case 'portal': addFeed(`<b>${esc(m.by)}</b> picked the ${m.kind === 'none' ? 'exit' : m.kind} door`, 'jade'); break;
-    case 'protocol': addFeed(`<b>${esc(m.name)}</b> online`, 'gold'); break;
-    case 'bought': addFeed(`bought <b>${esc(m.name)}</b>`, 'gold'); break;
-    case 'nope': addFeed(m.m, 'blood'); break;
+    case 'clear': Sfx.clear(); break;
+    case 'portal': addFeed(`<b>${esc(m.by)}</b> picked the ${m.kind === 'none' ? 'exit' : m.kind} door`, 'jade'); Sfx.door(); break;
+    case 'protocol': addFeed(`<b>${esc(m.name)}</b> online`, 'gold'); Sfx.uiBig(); break;
+    case 'bought': addFeed(`bought <b>${esc(m.name)}</b>`, 'gold'); Sfx.coin(); break;
+    case 'nope': addFeed(m.m, 'blood'); Sfx.dry(); break;
     case 'pick':
       if (m.type === 'weapon') addFeed(`picked up the <b>${esc(S.catalog.weapons[m.w].name)}</b>`, 'gold');
+      Sfx.pickup();
       break;
-    case 'ability': abilityFx(m); break;
-    case 'ult': addFeed(`<b>${esc(m.name)}</b>`, 'violet'); break;
-    case 'bossin': addFeed(`<b>${esc(m.name)}</b> is in the room`, 'blood'); break;
-    case 'bossphase': S.shake = Math.max(S.shake, 16); addFeed(`VERITY — <b>phase ${m.phase}</b>`, 'blood'); break;
-    case 'bosscharge': S.shake = Math.max(S.shake, 5); break;
+    case 'reload': if (m.id === S.id) Sfx.reload(); break;
+    case 'reloaded': if (m.id === S.id) Sfx.reloaded(); break;
+    case 'ability': abilityFx(m); Sfx.ability(m.agent); break;
+    case 'ult': addFeed(`<b>${esc(m.name)}</b>`, 'violet'); Sfx.ult(); break;
+    case 'bossin': addFeed(`<b>${esc(m.name)}</b> is in the room`, 'blood'); Sfx.bossIn(); break;
+    case 'bossphase': S.shake = Math.max(S.shake, 16); addFeed(`VERITY — <b>phase ${m.phase}</b>`, 'blood'); Sfx.bossPhase(); break;
+    case 'bosscharge': S.shake = Math.max(S.shake, 5); Sfx.charge(); break;
     case 'bossslam':
       S.shake = Math.max(S.shake, 14);
       addRing(m.x, m.y, 20, 300, 0.5, '#ffd93b');
+      Sfx.slam();
       break;
     case 'bossdead':
       S.shake = Math.max(S.shake, 22);
       burst(m.x, m.y, '#ffd93b', 90, 340);
       addRing(m.x, m.y, 20, 460, 0.9, '#ffd93b');
+      Sfx.bossPhase();
       break;
     case 'boom':
       S.shake = Math.max(S.shake, 8);
       addRing(m.x, m.y, 10, Math.max(12, m.r), 0.35, '#ff8a5c');
+      Sfx.slam();
       burst(m.x, m.y, '#ff8a5c', 18);
       break;
     case 'rebirth': burst(m.x, m.y, '#ff8a5c', 40, 260); addFeed('<b>Run It Back</b>', 'violet'); break;
@@ -503,6 +545,7 @@ window.addEventListener('keydown', e => {
   if (e.code === 'KeyQ') sendMsg({ t: 'ab' });
   if (e.code === 'KeyF') sendMsg({ t: 'ult' });
   if (e.code === 'KeyE') sendMsg({ t: 'buy' });
+  if (e.code === 'KeyM') { Sfx.toggle(); syncMute(); }
   if (['KeyQ', 'KeyF', 'KeyR', 'KeyE', 'Space'].includes(e.code)) e.preventDefault();
 });
 window.addEventListener('keyup', e => { S.keys[e.code] = 0; });
@@ -527,7 +570,7 @@ function aimAngle() {
 }
 function pumpInput() {
   const now = performance.now();
-  if (now - S.lastInput < 33) return;
+  if (now - S.lastInput < 22) return;
   S.lastInput = now;
   const k = (S.keys.KeyW || S.keys.ArrowUp ? 1 : 0)
     | (S.keys.KeyS || S.keys.ArrowDown ? 2 : 0)
@@ -903,24 +946,45 @@ function frame() {
 requestAnimationFrame(frame);
 
 function step(dt) {
-  const k = smooth(dt, 17);
+  const k = smooth(dt, 26);
   for (const e of S.ents.values()) {
     e.rx = lerp(e.rx, e.x, k); e.ry = lerp(e.ry, e.y, k);
     let d = e.a - e.rang; while (d > Math.PI) d -= TAU; while (d < -Math.PI) d += TAU;
-    e.rang += d * smooth(dt, 24);
+    e.rang += d * smooth(dt, 30);
   }
   for (const e of S.enemies.values()) {
     e.rx = lerp(e.rx, e.x, k); e.ry = lerp(e.ry, e.y, k);
     let d = e.ang - e.rang; while (d > Math.PI) d -= TAU; while (d < -Math.PI) d += TAU;
-    e.rang += d * smooth(dt, 18);
+    e.rang += d * smooth(dt, 24);
   }
   if (S.boss && S.bossR) {
     const b = S.bossR;
-    b.rx = lerp(b.rx, S.boss.x, smooth(dt, 20));
-    b.ry = lerp(b.ry, S.boss.y, smooth(dt, 20));
+    b.rx = lerp(b.rx, S.boss.x, smooth(dt, 28));
+    b.ry = lerp(b.ry, S.boss.y, smooth(dt, 28));
     let d = S.boss.a - b.rang; while (d > Math.PI) d -= TAU; while (d < -Math.PI) d += TAU;
     b.rang += d * smooth(dt, 9);
   }
+  // fly the bullets locally; straight lines, so this matches the server exactly
+  if (S.arena && S.bullets.size) {
+    const walls = S.arena.walls;
+    for (const [id, b] of S.bullets) {
+      b.x += b.vx * dt;
+      b.y += b.vy * dt;
+      b.life -= dt;
+      b.age += dt;
+      if (b.life <= 0) { S.bullets.delete(id); continue; }
+      // cull on impact locally so rounds never appear to pass through a wall
+      // while we wait for the server to confirm it
+      for (let i = 0; i < walls.length; i++) {
+        const w = walls[i];
+        if (b.x > w.x - b.r && b.x < w.x + w.w + b.r && b.y > w.y - b.r && b.y < w.y + w.h + b.r) {
+          S.bullets.delete(id);
+          break;
+        }
+      }
+    }
+  }
+
   S.shake = Math.max(0, S.shake - dt * 40);
 
   if (S.arena) {
@@ -1017,7 +1081,7 @@ function draw() {
   if (!DBG.skip.players) for (const e of S.ents.values()) if (!e.out) drawAgent(e);
 
   // bullets
-  if (S.snap && !DBG.skip.bullets) for (const [x, y, team, r, kind] of S.snap.bs) drawBullet(x, y, team, r, kind);
+  if (!DBG.skip.bullets) for (const b of S.bullets.values()) drawBullet(b);
 
   // walls on top so blocks properly occlude what stands behind them
   ctx.restore();
@@ -1513,32 +1577,80 @@ function drawShopItem(s) {
   ctx.restore();
 }
 
-// Bullets used to build a radial gradient per bullet per frame — with a few
-// hundred on screen that alone was most of the frame budget. Bake one sprite
-// per (team, kind, radius) and blit it instead.
+// Bullets are drawn as tracers — a bright head with a streak trailing behind
+// it, oriented along travel — rather than round glows floating in place. The
+// sprite is baked once per kind and blitted with a rotation, so it stays cheap.
 const bulletCache = new Map();
-function bulletSprite(team, r, kind) {
-  const key = team + '|' + kind + '|' + r;
+
+function tracerSprite(kind, r, team) {
+  const key = kind + '|' + r + '|' + team;
   let c = bulletCache.get(key);
   if (c) return c;
-  const col = team === 0 ? (kind === 3 ? '#a7d4ff' : '#ffe6a8') : (kind === 2 ? '#ffd93b' : '#ff8a7a');
-  const R = Math.max(2, r) * 2.5;
-  const size = Math.ceil(R * 2);
+
+  // head colour, trail colour, length in px, half-thickness
+  let core, glow, len, th, round = false;
+  if (kind === 3) { core = '#ffffff'; glow = '#6fb6ff'; len = 58; th = Math.max(2.5, r * 0.85); }
+  else if (kind === 2) { core = '#fff6c0'; glow = '#ffd93b'; len = 26; th = Math.max(4, r * 0.95); round = true; }
+  else if (team === 1) { core = '#ffe8e2'; glow = '#ff7a68'; len = 26; th = Math.max(2, r * 0.8); }
+  else { core = '#ffffff'; glow = '#ffcf6a'; len = 42; th = Math.max(2, r * 0.7); }
+
+  const pad = th * 3;
+  const w = Math.ceil(len + pad * 2), h = Math.ceil(th * 6);
   c = document.createElement('canvas');
-  c.width = c.height = size;
+  c.width = w; c.height = h;
   const g = c.getContext('2d');
-  const grad = g.createRadialGradient(R, R, 0, R, R, R);
-  grad.addColorStop(0, col); grad.addColorStop(.35, col + 'cc'); grad.addColorStop(1, col + '00');
-  g.fillStyle = grad;
-  g.beginPath(); g.arc(R, R, R, 0, TAU); g.fill();
-  g.fillStyle = '#fff';
-  g.beginPath(); g.arc(R, R, Math.max(1, r * 0.62), 0, TAU); g.fill();
+  const cy = h / 2;
+  const headX = w - pad;
+  const tailX = headX - len;
+
+  // soft outer glow along the streak
+  const gg = g.createLinearGradient(tailX, 0, headX, 0);
+  gg.addColorStop(0, glow + '00');
+  gg.addColorStop(0.65, glow + '55');
+  gg.addColorStop(1, glow + 'cc');
+  g.strokeStyle = gg;
+  g.lineWidth = th * 3.2;
+  g.lineCap = 'round';
+  g.beginPath(); g.moveTo(tailX, cy); g.lineTo(headX, cy); g.stroke();
+
+  // the streak itself, fading out behind
+  const lg = g.createLinearGradient(tailX, 0, headX, 0);
+  lg.addColorStop(0, glow + '00');
+  lg.addColorStop(0.5, glow + 'aa');
+  lg.addColorStop(1, core);
+  g.strokeStyle = lg;
+  g.lineWidth = th * 1.5;
+  g.beginPath(); g.moveTo(tailX, cy); g.lineTo(headX, cy); g.stroke();
+
+  // hot head
+  const hg = g.createRadialGradient(headX, cy, 0, headX, cy, th * 2.4);
+  hg.addColorStop(0, '#ffffff');
+  hg.addColorStop(0.4, core);
+  hg.addColorStop(1, glow + '00');
+  g.fillStyle = hg;
+  g.beginPath(); g.arc(headX, cy, th * 2.4, 0, TAU); g.fill();
+
+  if (round) {
+    // boss orbs stay legible as objects you dodge, with a short comet tail
+    g.fillStyle = core;
+    g.beginPath(); g.arc(headX, cy, th, 0, TAU); g.fill();
+  }
+
+  c._headX = headX; c._cy = cy;
   bulletCache.set(key, c);
   return c;
 }
-function drawBullet(x, y, team, r, kind) {
-  const c = bulletSprite(team, r, kind);
-  ctx.drawImage(c, x - c.width / 2, y - c.height / 2);
+
+function drawBullet(b) {
+  const c = tracerSprite(b.kind, b.r, b.team);
+  // a round that has only just left the barrel should not show a full streak
+  const grow = b.age < 0.05 ? Math.max(0.25, b.age / 0.05) : 1;
+  ctx.save();
+  ctx.translate(b.x, b.y);
+  ctx.rotate(b.ang);
+  if (grow < 1) ctx.scale(grow, 1);
+  ctx.drawImage(c, -c._headX, -c._cy);
+  ctx.restore();
 }
 
 // ------------------------------------------------------------- enemy art
@@ -1949,6 +2061,14 @@ function vignette() {
     ctx.fillStyle = r; ctx.fillRect(0, 0, VW, VH);
   }
 }
+
+// every button gets a click, and the agent cards get a confirm tone
+document.addEventListener('click', (e) => {
+  const t = e.target.closest('button, .pfp-drop, .pcard');
+  if (!t || t.id === 'muteBtn') return;
+  if (t.classList.contains('pcard') || t.classList.contains('btn-primary')) Sfx.uiBig();
+  else Sfx.ui();
+}, true);
 
 resize();
 

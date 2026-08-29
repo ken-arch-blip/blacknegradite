@@ -19,7 +19,7 @@ function client(name, agent) {
     let m; try { m = JSON.parse(d); } catch (e) { c.errors.push('bad json'); return; }
     if (m.t === 'joined') { c.id = m.id; c.code = m.code; }
     else if (m.t === 'room') c.room = m;
-    else if (m.t === 's') c.snap = m;
+    else if (m.t === 's') { c.snap = m; if (m.ev) c.evs += m.ev.length; }
     else if (m.t === 'ev') c.evs++;
     else if (m.t === 'runover') c.over = m;
     else if (m.t === 'err') c.errors.push(m.m);

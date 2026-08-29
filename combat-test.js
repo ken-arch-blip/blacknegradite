@@ -7,13 +7,18 @@ const wait = ms => new Promise(r => setTimeout(r, ms));
 
 function client(name) {
   const ws = new WebSocket(URL);
-  const c = { ws, name, id: null, code: null, snap: null, events: [], room: null, over: null, catalog: null };
+  const c = { ws, name, id: null, code: null, snap: null, events: [], room: null, over: null, catalog: null, bullets: new Set(), sawEnemyBullet: false };
   ws.on('message', d => {
     const m = JSON.parse(d);
     if (m.t === 'joined') { c.id = m.id; c.code = m.code; }
     else if (m.t === 'catalog') c.catalog = m;
     else if (m.t === 'room') c.room = m;
-    else if (m.t === 's') c.snap = m;
+    else if (m.t === 's') {
+      c.snap = m;
+      // bullets now arrive as births and deaths, so track them here
+      if (m.bn) for (const b of m.bn) { c.bullets.add(b[0]); if (b[5] === 1) c.sawEnemyBullet = true; }
+      if (m.bd) for (const id of m.bd) c.bullets.delete(id);
+    }
     else if (m.t === 'ev') c.events.push(m);
     else if (m.t === 'runover') c.over = m;
     else if (m.t === 'err') c.err = m.m;
@@ -147,11 +152,11 @@ async function advance(a, b, prefer) {
   let sawBullets = false, sawAttack = false;
   for (let i = 0; i < 40 && !(sawBullets && sawAttack); i++) {
     await wait(250);
-    if (a.snap.bs.some(bl => bl[2] === 1)) sawBullets = true;
+    if (a.sawEnemyBullet) sawBullets = true;
     if (['spiral', 'slam', 'charge', 'telegraph', 'rain', 'summon'].includes(a.snap.boss.st)) sawAttack = true;
   }
   check('VERITY runs its attack patterns', sawAttack, a.snap.boss && a.snap.boss.st);
-  check('VERITY fills the room with bullets', sawBullets);
+  check('VERITY fills the room with bullets', sawBullets, a.bullets.size);
 
   a.send({ t: 'tp', killboss: 1 });
   await wait(500);

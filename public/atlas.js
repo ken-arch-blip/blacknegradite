@@ -137,7 +137,7 @@ const Atlas = {
     return true;
   },
   frame(set, moving, t, anim) {
-    const f = Math.floor(t * 8) % 4;
+    const f = Math.floor(t * 12) % 4;
     if (!anim) return `${set}_anim_f${f}`;
     return `${set}_${moving ? 'run' : 'idle'}_anim_f${f}`;
   },
