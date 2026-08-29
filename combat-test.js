@@ -16,13 +16,14 @@ function head(pathname) {
 }
 const wait = ms => new Promise(r => setTimeout(r, ms));
 
-function client(name) {
+function client(name, pid) {
   const ws = new WebSocket(URL);
-  const c = { ws, name, id: null, code: null, snap: null, events: [], room: null, over: null, catalog: null, bullets: new Set(), sawEnemyBullet: false };
+  const c = { ws, name, id: null, code: null, snap: null, events: [], room: null, over: null, catalog: null, bullets: new Set(), sawEnemyBullet: false, profile: null, pid };
   ws.on('message', d => {
     const m = JSON.parse(d);
     if (m.t === 'joined') { c.id = m.id; c.code = m.code; }
     else if (m.t === 'catalog') c.catalog = m;
+    else if (m.t === 'profile') { c.profile = m.p; c.lastGain = m.gained; c.bought = m.bought; }
     else if (m.t === 'room') c.room = m;
     else if (m.t === 's') {
       c.snap = m;
@@ -68,13 +69,15 @@ async function advance(a, b, prefer) {
 }
 
 (async () => {
-  const a = client('Vex');
-  const b = client('Kai');
+  const PID_A = 'testprofileaaa' + Date.now();
+  const PID_B = 'testprofilebbb' + Date.now();
+  const a = client('Vex', PID_A);
+  const b = client('Kai', PID_B);
   await a.open;
-  a.send({ t: 'create', name: 'Vex' });
+  a.send({ t: 'create', name: 'Vex', pid: PID_A });
   await wait(300);
   await b.open;
-  b.send({ t: 'join', code: a.code, name: 'Kai' });
+  b.send({ t: 'join', code: a.code, name: 'Kai', pid: PID_B });
   await wait(250);
 
   // a browser must never be able to run a mix of old and new files
@@ -88,15 +91,46 @@ async function advance(a, b, prefer) {
   check('catalog reaches the client', !!a.catalog && Object.keys(a.catalog.agents).length === 4,
     a.catalog && Object.keys(a.catalog.agents));
 
+  // ---- meta layer: what carries over between runs
+  check('a profile arrives on join', !!a.profile, a.profile);
+  check('a fresh profile has no marks', a.profile.marks === 0, a.profile.marks);
+  check('the catalog lists unlocks', a.catalog.unlocks.length >= 6, a.catalog.unlocks.length);
+
+  a.send({ t: 'unlock', id: 'plating' });
+  await wait(250);
+  check('you cannot buy what you cannot afford', a.profile.marks === 0 && !a.profile.unlocks.plating, a.profile);
+
+  a.send({ t: 'agent', id: 'sova' });
+  await wait(200);
+  check('a locked agent is refused', a.err && /locked/i.test(a.err), a.err);
+
+  // grant marks the honest way: through the award path
+  a.send({ t: 'grantmarks', n: 200 });
+  b.send({ t: 'grantmarks', n: 200 });
+  await wait(300);
+  check('marks can be banked', a.profile.marks === 200, a.profile.marks);
+
+  a.send({ t: 'unlock', id: 'agent_sova' });
+  b.send({ t: 'unlock', id: 'agent_sage' });
+  await wait(300);
+  check('recruiting an agent spends marks', a.profile.marks === 165 && a.profile.unlocks.agent_sova === 1, a.profile);
+
+  a.send({ t: 'unlock', id: 'plating' });
+  await wait(250);
+  check('a levelled unlock records its level', a.profile.unlocks.plating === 1, a.profile.unlocks);
+
+  a.err = null;
   a.send({ t: 'agent', id: 'sova' });
   b.send({ t: 'agent', id: 'sage' });
   await wait(200);
+  check('a recruited agent can be picked', !a.err, a.err);
   a.send({ t: 'start' });
   await wait(900);
 
   check('run starts and room 1 is sent', !!a.room && a.room.index === 0, a.room && a.room.index);
   check('arena has walls', a.room.arena.walls.length > 4, a.room.arena.walls.length);
-  check('agent stats applied (SIGHT: 105hp)', a.self().mhp === 105, a.self() && a.self().mhp);
+  check('agent stats applied plus one level of plating (SIGHT: 105hp / 62 shield)',
+    a.self().mhp === 105 && a.self().msh === 62, a.self() && { hp: a.self().mhp, sh: a.self().msh });
   check('WARDEN has more health than SIGHT', b.self().mhp === 130, b.self() && b.self().mhp);
   check('enemies spawn in a fight room', a.snap.es.length > 0, a.snap.es.length);
   check('starting weapon is the Classic', a.self().w === 'classic', a.self().w);
@@ -210,7 +244,32 @@ async function advance(a, b, prefer) {
   await wait(200);
   check('shop room has no enemies', a.snap.es.length === 0, a.snap.es.length);
 
+  // ---- the meta payoff: a finished run has to bank something
+  const marksBefore = a.profile.marks;
+  const roomsCleared = a.snap.idx;
+  a.lastGain = 0;
+  a.send({ t: 'endrun', won: false });
+  await wait(600);
+  check('ending a run pays marks for the rooms cleared', a.lastGain > 0, { gained: a.lastGain, rooms: roomsCleared });
+  check('the marks are banked on the profile', a.profile.marks === marksBefore + a.lastGain,
+    { before: marksBefore, now: a.profile.marks });
+  check('the run is counted', a.profile.runs === 1, a.profile.runs);
+  check('the best room reached is recorded', a.profile.bestRoom > 0, a.profile.bestRoom);
+
+  // ---- and it has to survive a reconnect
+  const banked = a.profile.marks;
   a.ws.close(); b.ws.close();
+  await wait(300);
+  const again = client('Vex', PID_A);
+  await again.open;
+  again.send({ t: 'create', name: 'Vex', pid: PID_A });
+  await wait(400);
+  check('progress survives a reconnect', again.profile && again.profile.marks === banked,
+    { expected: banked, got: again.profile && again.profile.marks });
+  check('unlocks survive a reconnect', again.profile && again.profile.unlocks.agent_sova === 1,
+    again.profile && again.profile.unlocks);
+  again.ws.close();
+
   console.log(failures ? `\n${failures} CHECK(S) FAILED` : '\nALL RULES CHECKS PASSED');
   process.exit(failures ? 1 : 0);
 })().catch(e => { console.error('ERROR:', e); process.exit(1); });

@@ -12,7 +12,7 @@ function client(name, agent) {
   const ws = new WebSocket(URL);
   const c = {
     ws, name, agent, id: null, code: null, snap: null, room: null, over: null,
-    bytes: 0, msgs: 0, evs: 0, errors: [],
+    bytes: 0, msgs: 0, evs: 0, errors: [], pid: 'stress' + name + Date.now(),
   };
   ws.on('message', d => {
     c.bytes += d.length; c.msgs++;
@@ -43,13 +43,20 @@ const check = (label, cond, extra) => {
   for (let i = 0; i < 4; i++) cs.push(client('P' + i, AGENTS[i]));
   const [a] = cs;
   await a.open;
-  a.send({ t: 'create', name: 'P0' });
+  a.send({ t: 'create', name: 'P0', pid: a.pid });
   await wait(300);
   for (let i = 1; i < 4; i++) {
     await cs[i].open;
-    cs[i].send({ t: 'join', code: a.code, name: 'P' + i });
+    cs[i].send({ t: 'join', code: a.code, name: 'P' + i, pid: cs[i].pid });
   }
   await wait(300);
+  // agents are unlocked with marks now, so buy them before picking
+  cs.forEach(c => c.send({ t: 'grantmarks', n: 300 }));
+  await wait(300);
+  for (const c of cs) {
+    for (const id of ['agent_sage', 'agent_sova', 'agent_phoenix']) c.send({ t: 'unlock', id });
+  }
+  await wait(400);
   cs.forEach(c => c.send({ t: 'agent', id: c.agent }));
   await wait(300);
   check('four clients joined', cs.every(c => c.id), cs.map(c => c.id));

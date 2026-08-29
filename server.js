@@ -8,7 +8,9 @@ const path = require('path');
 const http = require('http');
 const express = require('express');
 const { WebSocketServer } = require('ws');
-const { WEAPONS, WEAPON_LIST, AGENTS, AGENT_LIST, PROTOCOLS, ENEMIES } = require('./data');
+const { WEAPONS, WEAPON_LIST, AGENTS, AGENT_LIST, PROTOCOLS, ENEMIES,
+        UNLOCKS, UNLOCK_LIST, FREE_AGENT } = require('./data');
+const Profiles = require('./profiles');
 
 const PORT = process.env.PORT || 3000;
 
@@ -260,10 +262,44 @@ function makePlayer(id, name) {
     invuln: 0, dashT: 0, dashDX: 0, dashDY: 0,
     abCd: 0, ultCharge: 0, ultT: 0, ultKind: null, rebirth: null,
     credits: 0, kills: 0, protocols: {}, choices: null, evq: [],
+    pid: null, unlocks: {},
     mods: baseMods(),
     contactCd: 0, flash: 0,
     input: { up: 0, down: 0, left: 0, right: 0, fire: 0, use: 0, ang: 0 },
   };
+}
+
+// Permanent upgrades bought between runs. Applied after the agent's base
+// stats, before the first room.
+function applyUnlocks(room, p) {
+  const owned = p.unlocks || {};
+  for (const [id, n] of Object.entries(owned)) {
+    const u = UNLOCKS[id];
+    if (!u || !n) continue;
+    if (u.kind === 'stat' && typeof u.apply === 'function') {
+      try { u.apply(p, n); } catch (e) { console.error('[unlock]', id, e.message); }
+    }
+  }
+  // Contingency needs the protocol table, so it is resolved here rather than
+  // in the catalog.
+  if (owned.contingency) {
+    const roll = rollProtocols(p)[0];
+    if (roll) {
+      const proto = PROTOCOLS.find(x => x.id === roll.id);
+      if (proto) {
+        p.protocols[proto.id] = (p.protocols[proto.id] || 0) + 1;
+        proto.apply(p);
+        evTo(p, 'protocol', { id: p.id, name: proto.name });
+      }
+    }
+  }
+}
+
+function agentUnlocked(p, agentId) {
+  if (agentId === FREE_AGENT) return true;
+  const entry = UNLOCK_LIST.find(u => u.kind === 'agent' && u.agent === agentId);
+  if (!entry) return true;
+  return !!(p.unlocks && p.unlocks[entry.id]);
 }
 
 function applyAgent(p) {
@@ -324,6 +360,7 @@ function startRun(room) {
     p.protocols = {}; p.weapon = 'classic'; p.credits = 120;
     p.downed = false; p.out = false; p.ultCharge = 0; p.kills = 0;
     applyAgent(p);
+    applyUnlocks(room, p);          // the meta layer: what carried over
     p.ammo = magSize(p);
   }
   send0(room);
@@ -393,6 +430,20 @@ function endRun(room, won) {
   if (room.evq.length) { broadcast(room, { t: 'evb', ev: room.evq.slice() }); room.evq.length = 0; }
   for (const p of room.players.values()) p.evq.length = 0;
   const secs = Math.round((Date.now() - room.stats.start) / 1000);
+  // Marks are paid for rooms actually cleared, win or lose — a failed run
+  // still has to be worth something or early attempts feel wasted.
+  const bosses = room.layout
+    ? room.layout.slice(0, room.index + 1).filter(x => x.kind === 'boss').length
+    : 0;
+  for (const p of room.players.values()) {
+    if (!p.pid) continue;
+    const res = Profiles.award(p.pid, {
+      rooms: room.stats.rooms, bosses, won, kills: p.kills,
+    });
+    p.unlocks = res.profile.unlocks;
+    send(p.ws, { t: 'profile', p: Profiles.view(res.profile), gained: res.gained });
+  }
+
   broadcast(room, {
     t: 'runover', won,
     rooms: room.stats.rooms, kills: room.stats.kills, time: secs,
@@ -435,13 +486,34 @@ function spawnWave(room) {
   if (!list) return;
   room.wave++;
   const a = room.arena;
+  // The paper's trials found enemies appearing beside the entry, taking health
+  // before players could react, and it reading as unfair rather than hard.
+  // Keep every spawn clear of the entrance AND of everyone currently alive.
+  const living = alivePlayers(room);
+  const SAFE = 300;
   for (const type of list) {
     let x, y, ok = false;
-    for (let i = 0; i < 60 && !ok; i++) {
+    for (let i = 0; i < 80 && !ok; i++) {
       x = rnd(70, a.w - 70); y = rnd(70, a.h - 70);
       ok = a.free(x, y, 30) && d2(x, y, a.spawn.x, a.spawn.y) > 340 * 340;
+      if (ok) for (const p of living) {
+        if (d2(x, y, p.x, p.y) < SAFE * SAFE) { ok = false; break; }
+      }
     }
-    if (!ok) { x = a.w / 2; y = a.h / 2; }
+    if (!ok) {
+      // last resort: the point furthest from anyone alive
+      let best = null, bestD = -1;
+      for (let i = 0; i < 40; i++) {
+        const px = rnd(70, a.w - 70), py = rnd(70, a.h - 70);
+        if (!a.free(px, py, 30)) continue;
+        let d = Infinity;
+        for (const p of living) d = Math.min(d, d2(px, py, p.x, p.y));
+        if (living.length === 0) d = 1e9;
+        if (d > bestD) { bestD = d; best = { x: px, y: py }; }
+      }
+      x = best ? best.x : a.w / 2;
+      y = best ? best.y : a.h / 2;
+    }
     const d = ENEMIES[type];
     const scale = 1 + room.index * 0.11;
     room.enemies.push({
@@ -1509,10 +1581,24 @@ const CATALOG = {
   }])),
   weapons: WEAPONS,
   protocols: PROTOCOLS.map(p => ({ id: p.id, name: p.name, blurb: p.blurb, rarity: p.rarity })),
+  unlocks: UNLOCK_LIST.map(u => ({
+    id: u.id, kind: u.kind, agent: u.agent || null, name: u.name,
+    blurb: u.blurb, costs: u.costs,
+  })),
+  freeAgent: FREE_AGENT,
 };
 
 wss.on('connection', (ws) => {
-  let room = null, player = null;
+  let room = null, player = null, pendingPid = null;
+
+  function bindProfile(p, pid) {
+    const id = pid || pendingPid;
+    if (!id) return;
+    p.pid = id;
+    const prof = Profiles.get(id);
+    p.unlocks = prof.unlocks;
+    send(p.ws, { t: 'profile', p: Profiles.view(prof) });
+  }
   ws.isAlive = true;
   ws.on('pong', () => { ws.isAlive = true; });
   send(ws, CATALOG);
@@ -1535,6 +1621,7 @@ wss.on('connection', (ws) => {
         player.ws = ws;
         room.players.set(player.id, player);
         room.hostId = player.id;
+        bindProfile(player, m.pid);
         send(ws, { t: 'joined', id: player.id, code, host: true });
         broadcast(room, roster(room));
         break;
@@ -1550,6 +1637,7 @@ wss.on('connection', (ws) => {
         player = makePlayer(room.nextId++, sanitizeName(m.name));
         player.ws = ws;
         room.players.set(player.id, player);
+        bindProfile(player, m.pid);
         send(ws, { t: 'joined', id: player.id, code, host: room.hostId === player.id });
         broadcast(room, roster(room));
         break;
@@ -1562,8 +1650,24 @@ wss.on('connection', (ws) => {
         broadcast(room, roster(room));
         break;
       }
+      case 'hello': {
+        if (!player) { pendingPid = typeof m.pid === 'string' ? m.pid : null; return; }
+        bindProfile(player, m.pid);
+        break;
+      }
+      case 'unlock': {
+        if (!player || !player.pid) return fail('No profile yet.');
+        if (room && room.state === 'run') return fail('Not during a run.');
+        const res = Profiles.buy(player.pid, m.id);
+        if (!res.ok) return fail(res.err);
+        player.unlocks = res.profile.unlocks;
+        send(ws, { t: 'profile', p: Profiles.view(res.profile), bought: res.name });
+        if (room) broadcast(room, roster(room));
+        break;
+      }
       case 'agent': {
         if (!player || !AGENTS[m.id]) return;
+        if (!agentUnlocked(player, m.id)) return fail('That agent is still locked.');
         player.agentId = m.id;
         applyAgent(player);
         broadcast(room, roster(room));
@@ -1608,6 +1712,23 @@ wss.on('connection', (ws) => {
         break;
       }
       case 'ping': send(ws, { t: 'pong', c: m.c }); break;
+
+      // test-only: bank marks without playing a run. Off unless BM_TEST=1.
+      case 'grantmarks': {
+        if (process.env.BM_TEST !== '1' || !player || !player.pid) return;
+        const n = Math.max(0, Math.min(9999, Number(m.n) || 0));
+        const prof = Profiles.get(player.pid);
+        prof.marks += n;
+        player.unlocks = prof.unlocks;
+        send(ws, { t: 'profile', p: Profiles.view(prof) });
+        break;
+      }
+
+      case 'endrun': {
+        if (process.env.BM_TEST !== '1' || !room || room.state !== 'run') return;
+        endRun(room, !!m.won);
+        break;
+      }
 
       // test-only teleport, off unless BM_TEST=1
       case 'tp': {

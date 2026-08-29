@@ -10,7 +10,7 @@ Soul Knight's shape, one room at a time:
 2. **Pick a door.** Three doors open in the top wall, each labelled with what it promises — **PROTOCOL**, **CREDITS**, **REPAIR** or **WEAPON**. Whoever walks into one starts a three-second countdown and the whole squad moves.
 3. **Repeat.** Every fourth room is **VERITY**. After each boss there's a **supply point** where you spend credits.
 
-Fourteen rooms across three floors. Die and the run resets — protocols, guns, credits, all of it.
+Fourteen rooms across three floors. Die and the run resets — protocols, guns, credits, all of it. **Marks** are the exception: they are paid for every room you clear, win or lose, and they buy permanent upgrades in the armoury.
 
 ### Shield, then health
 
@@ -19,6 +19,23 @@ Straight from Soul Knight's armour rule: **shield soaks damage first and regener
 ### Down, not dead
 
 At zero health you're **downed**, not out. A teammate stands next to you for three seconds and you're back at 45%. Bleed out for 28 seconds with nobody coming and you're out of the run. Everyone down at once ends it.
+
+## The armoury — what carries over
+
+A roguelike keeps nothing between attempts. A roguelite is defined by keeping *something*, and that something here is **marks**: 2 per room cleared, 10 per boss killed, 25 for finishing a run. They are paid out whether you win or die, because a failed run that banks nothing makes the early attempts feel wasted.
+
+Marks are spent in the lobby armoury on permanent unlocks:
+
+| | cost | effect |
+|---|---|---|
+| Recruit WARDEN / SIGHT / EMBER | 20 / 35 / 50 | Unlock the agent. DART is free from the start. |
+| Reinforced Plating | 12 / 22 / 36 | +12 max shield per level |
+| Field Rations | 12 / 22 / 36 | +12 max health per level |
+| Requisition | 10 / 18 / 28 | +70 starting credits per level |
+| Sidearm Licence | 45 | Start every run with the Spectre |
+| Contingency | 60 | Start every run with one protocol already online |
+
+Progress is kept server-side in `data/profiles.json`, keyed to a profile id your browser generates and stores. There are no accounts — that id is all it takes, which is spoofable and completely fine for a co-op PvE game where the only person you could cheat is yourself. On Render's free tier the disk is ephemeral, so attach a persistent disk if you want progress to survive a redeploy.
 
 ## The agents
 
@@ -135,6 +152,28 @@ Redesigned against standard HUD practice — primary state in the corners, the c
 Visually everything is built from one part: a notched plate with clipped corners, an accent spine in the relevant colour, and faint scanlines. Agent cards, protocol cards, roster tiles, buttons, inputs and the results rows all use it, so the menus and the HUD read as one system rather than a pile of rounded rectangles.
 
 One thing worth knowing if you extend it: **do not put `backdrop-filter` on HUD elements.** It looks lovely and it forces the compositor to re-blur the live canvas behind every plate, every frame — it cut the frame rate from 60 to 28 on its own. The plates are near-opaque instead.
+
+## Design grid
+
+The design follows the five-criteria framework from Lemoine, Laforcade and George's *Designing Declarative Knowledge Training Games: An Analysis Framework Based on the Roguelite Genre* (CSEDU 2024). Their paper is about educational games, but the grid is a genre checklist and it works here. Filling it in is what surfaced the missing meta-layer — by Q9 this project had been a roguelike wearing a roguelite's name.
+
+| | | BLACKMARK |
+|---|---|---|
+| **Generation** | Q1 What is generated? | The arena: size, cover blocks, ruined walls, crate clusters, props, lamps, three doors, plus the enemy roster and the shop stock. |
+| | Q2 When? | Once per room, at the moment the squad walks through a door. |
+| | Q3 Based on what? | Room index (size, enemy budget, waves, enemy pool), floor number (biome, boss tier), squad size (boss health). |
+| **Death / Hurt** | Q4 How can you be hurt? | Enemy fire, contact with rushers and brutes, VERITY's charge, rings, spirals and telegraphed slams. |
+| | Q5 Consequences? | Shield first and it regrows; health does not. At zero you are downed, not dead — a teammate picks you up in 3s. Bleed out over 28s and you are out of the run. Everyone down ends it. |
+| | Q6 Where? | Anywhere in a fight or boss room. Never in a shop room, and never from a spawn placed within 300px of a living player. |
+| **Variety** | Q7 What varies? | Arena layout, biome, enemy mix, door rewards, protocol offers, shop stock, weapon drops, VERITY's attack order. |
+| | Q8 How? | Random within constraints, steered by the room index. Player choice steers the rest: which door, which protocol, which gun, which agent. |
+| **Progress** | Q9 What carries over? | Marks, and everything bought with them — agents, shield, health, starting credits, starting weapon, a free protocol. Runs, wins and best depth are recorded. Nothing else survives. |
+| **Difficulty** | Q10 What raises it? | Enemy health +11% per room, larger enemy budget, a third wave after room 5, wider enemy pool (spitters from room 3, brutes from 6), boss tier per floor, and carried loot slowing you down. |
+| | Q11 How is it sequenced? | Three floors of three fights then a boss, with a shop after each boss. Difficulty rises monotonically within a floor and steps up at each boss. |
+
+Two of their empirical findings are implemented directly: enemies never spawn near a living player (their trials found children losing health before they could react, which reads as unfair rather than hard), and currency is paid per room cleared rather than dropped at random (they found luck-based coins left early runs with nothing to show).
+
+Reference: Lemoine, B., Laforcade, P., George, S. (2024). *Designing Declarative Knowledge Training Games: An Analysis Framework Based on the Roguelite Genre.* Communications in Computer and Information Science 2052, Springer. [hal-04639000](https://hal.science/hal-04639000v1)
 
 ## If the game ever looks wrong after an update
 

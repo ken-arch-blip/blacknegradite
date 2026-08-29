@@ -19,6 +19,7 @@ function show(name) {
 const S = {
   ws: null, id: null, code: null, isHost: false, catalog: null,
   agent: 'jett',
+  profile: { marks: 0, unlocks: {}, runs: 0, wins: 0, bestRoom: 0 },
   players: new Map(),       // roster: name, pfp, img, agent
   ents: new Map(),          // smoothed player render entities
   enemies: new Map(),
@@ -33,6 +34,21 @@ const S = {
 };
 
 const AGENT_KEYS = ['jett', 'sage', 'sova', 'phoenix'];
+
+// A profile id, not an account. The server stores what carries over against it.
+function profileId() {
+  try {
+    let id = localStorage.getItem('bm_pid');
+    if (!id || !/^[A-Za-z0-9_-]{8,64}$/.test(id)) {
+      id = 'p' + Math.random().toString(36).slice(2) + Date.now().toString(36);
+      localStorage.setItem('bm_pid', id);
+    }
+    return id;
+  } catch (e) {
+    return 'p' + Math.random().toString(36).slice(2) + Date.now().toString(36);
+  }
+}
+const PID = profileId();
 const skillWasReady = { ab: false, ult: false };
 
 // ============================================================ AVATAR UPLOAD
@@ -79,7 +95,7 @@ function connect(then) {
   if (S.ws && S.ws.readyState === 1) return then();
   const proto = location.protocol === 'https:' ? 'wss' : 'ws';
   S.ws = new WebSocket(`${proto}://${location.host}`);
-  S.ws.onopen = () => then();
+  S.ws.onopen = () => { sendMsg({ t: 'hello', pid: PID }); then(); };
   S.ws.onmessage = e => { try { handle(JSON.parse(e.data)); } catch (err) { console.error('message error:', err); } };
   S.ws.onclose = () => addFeed('Connection lost.', 'blood');
   S.ws.onerror = () => { $('menuErr').textContent = 'Could not reach the server.'; };
@@ -94,7 +110,7 @@ function myName() {
 $('btnCreate').onclick = () => {
   $('menuErr').textContent = '';
   connect(() => {
-    sendMsg({ t: 'create', name: myName() });
+    sendMsg({ t: 'create', name: myName(), pid: PID });
     if (S.pfpData) sendMsg({ t: 'pfp', data: S.pfpData });
     sendMsg({ t: 'agent', id: S.agent });
   });
@@ -104,7 +120,7 @@ $('joinForm').onsubmit = e => {
   const code = $('codeInput').value.trim().toUpperCase();
   if (code.length !== 4) { $('menuErr').textContent = 'Codes are 4 characters.'; return; }
   connect(() => {
-    sendMsg({ t: 'join', code, name: myName() });
+    sendMsg({ t: 'join', code, name: myName(), pid: PID });
     if (S.pfpData) sendMsg({ t: 'pfp', data: S.pfpData });
     sendMsg({ t: 'agent', id: S.agent });
   });
@@ -124,7 +140,14 @@ $('btnCopy').onclick = () => {
 
 function handle(m) {
   switch (m.t) {
-    case 'catalog': S.catalog = m; buildAgentGrid(); break;
+    case 'catalog': S.catalog = m; buildAgentGrid(); renderArmoury(); break;
+    case 'profile':
+      S.profile = m.p;
+      renderArmoury();
+      buildAgentGrid();
+      if (m.bought) { notify(`<b>${esc(m.bought)}</b> acquired`, 'gold'); Sfx.coin(); }
+      if (m.gained) showMarksGain(m.gained);
+      break;
     case 'joined':
       S.id = m.id; S.code = m.code; S.isHost = m.host;
       $('lobbyCode').textContent = m.code;
@@ -175,9 +198,10 @@ function buildAgentGrid() {
   for (const key of AGENT_KEYS) {
     const a = S.catalog.agents[key];
     if (!a) continue;
+    const locked = agentLocked(key);
     const d = document.createElement('button');
     d.type = 'button';
-    d.className = 'acard' + (key === S.agent ? ' on' : '');
+    d.className = 'acard' + (key === S.agent ? ' on' : '') + (locked ? ' locked' : '');
     d.style.setProperty('--ac', a.color);
     d.innerHTML = `
       <div class="an">${esc(a.name)}</div>
@@ -186,6 +210,12 @@ function buildAgentGrid() {
       <div class="skill-line"><kbd>Q</kbd><span><em>${esc(a.ability.name)}</em> — ${esc(a.ability.blurb)}</span></div>
       <div class="skill-line"><kbd>F</kbd><span><em>${esc(a.ult.name)}</em> — ${esc(a.ult.blurb)}</span></div>`;
     d.onclick = () => {
+      if (locked) {
+        const entry = (S.catalog.unlocks || []).find(u => u.kind === 'agent' && u.agent === key);
+        notify(`${esc(a.name)} is locked — recruit in the armoury for <b>${entry ? entry.costs[0] : '?'}</b> marks`, 'blood');
+        Sfx.dry();
+        return;
+      }
       S.agent = key;
       document.querySelectorAll('.acard').forEach(x => x.classList.remove('on'));
       d.classList.add('on');
@@ -193,6 +223,72 @@ function buildAgentGrid() {
     };
     g.appendChild(d);
   }
+}
+
+// ------------------------------------------------------------- armoury
+function agentLocked(key) {
+  if (!S.catalog) return false;
+  if (key === (S.catalog.freeAgent || 'jett')) return false;
+  const entry = (S.catalog.unlocks || []).find(u => u.kind === 'agent' && u.agent === key);
+  if (!entry) return false;
+  return !(S.profile.unlocks && S.profile.unlocks[entry.id]);
+}
+
+function renderArmoury() {
+  if (!S.catalog || !S.catalog.unlocks) return;
+  $('marksCount').textContent = S.profile.marks;
+  const p = S.profile;
+  $('profileLine').textContent = p.runs
+    ? `${p.runs} run${p.runs === 1 ? '' : 's'} · best ${p.bestRoom} rooms · ${p.wins} complete. Marks are paid for every room you clear, win or lose.`
+    : 'Marks are paid for every room you clear, win or lose.';
+
+  const wrap = $('armoury');
+  wrap.innerHTML = '';
+  for (const u of S.catalog.unlocks) {
+    const have = (p.unlocks && p.unlocks[u.id]) || 0;
+    const maxed = have >= u.costs.length;
+    const cost = maxed ? null : u.costs[have];
+    const poor = !maxed && p.marks < cost;
+    const d = document.createElement('button');
+    d.type = 'button';
+    d.className = 'ucard' + (maxed ? ' owned' : poor ? ' poor' : '');
+    const pips = u.costs.length > 1
+      ? `<div class="pips">${u.costs.map((_, i) => `<i class="${i < have ? 'on' : ''}"></i>`).join('')}</div>`
+      : '';
+    d.innerHTML = `
+      <div class="un"><span>${esc(u.name)}</span>
+        <span class="uc">${maxed ? (u.costs.length > 1 ? 'MAX' : 'OWNED') : cost + ' mk'}</span></div>
+      <div class="ub">${esc(u.blurb)}</div>${pips}`;
+    if (!maxed) {
+      d.onclick = () => {
+        if (S.profile.marks < cost) { notify(`Need <b>${cost}</b> marks for ${esc(u.name)}`, 'blood'); Sfx.dry(); return; }
+        sendMsg({ t: 'unlock', id: u.id });
+      };
+    }
+    wrap.appendChild(d);
+  }
+}
+
+// the kill feed lives inside the game HUD, so lobby messages need their own home
+let notifyTimer = null;
+function notify(html, tone) {
+  if ($('screen-game').classList.contains('active')) { addFeed(html, tone); return; }
+  const el = $('profileLine');
+  if (!el) return;
+  el.innerHTML = html;
+  el.style.color = tone === 'blood' ? 'var(--blood-hot)' : tone === 'gold' ? 'var(--gold)' : '';
+  clearTimeout(notifyTimer);
+  notifyTimer = setTimeout(() => { el.style.color = ''; renderArmoury(); }, 2600);
+}
+
+function showMarksGain(n) {
+  const el = $('marksCount');
+  el.textContent = S.profile.marks;
+  el.animate(
+    [{ transform: 'scale(1)' }, { transform: 'scale(1.35)' }, { transform: 'scale(1)' }],
+    { duration: 520, easing: 'cubic-bezier(.2,1.4,.4,1)' }
+  );
+  notify(`<b>+${n}</b> marks banked`, 'gold');
 }
 
 function renderRoster(m) {

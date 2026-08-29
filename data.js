@@ -74,6 +74,51 @@ const PROTOCOLS = [
   { id: 'exec', name: 'Executioner', rarity: 3, blurb: 'Deal +45% damage to enemies below 30% health', max: 2, apply: p => { p.mods.exec += 0.45; } },
 ];
 
+// ------------------------------------------------------------- meta / hub
+// What carries over between runs. A roguelike keeps nothing; a roguelite is
+// defined by this table existing at all.
+const UNLOCKS = {
+  agent_sage: {
+    id: 'agent_sage', kind: 'agent', agent: 'sage', name: 'Recruit WARDEN',
+    costs: [20], blurb: 'Unlock the medic. Most health, revives the squad.',
+  },
+  agent_sova: {
+    id: 'agent_sova', kind: 'agent', agent: 'sova', name: 'Recruit SIGHT',
+    costs: [35], blurb: 'Unlock the scout. Marks every enemy in the room.',
+  },
+  agent_phoenix: {
+    id: 'agent_phoenix', kind: 'agent', agent: 'phoenix', name: 'Recruit EMBER',
+    costs: [50], blurb: 'Unlock the firestarter. Trades health and gets it back.',
+  },
+  plating: {
+    id: 'plating', kind: 'stat', name: 'Reinforced Plating', costs: [12, 22, 36],
+    blurb: '+12 max shield per level',
+    apply: (p, n) => { p.maxShield += 12 * n; p.shield = p.maxShield; },
+  },
+  rations: {
+    id: 'rations', kind: 'stat', name: 'Field Rations', costs: [12, 22, 36],
+    blurb: '+12 max health per level',
+    apply: (p, n) => { p.maxHp += 12 * n; p.hp = p.maxHp; },
+  },
+  requisition: {
+    id: 'requisition', kind: 'stat', name: 'Requisition', costs: [10, 18, 28],
+    blurb: '+70 starting credits per level',
+    apply: (p, n) => { p.credits += 70 * n; },
+  },
+  sidearm: {
+    id: 'sidearm', kind: 'stat', name: 'Sidearm Licence', costs: [45],
+    blurb: 'Start every run with the Spectre instead of the Classic',
+    apply: (p) => { p.weapon = 'spectre'; },
+  },
+  contingency: {
+    id: 'contingency', kind: 'stat', name: 'Contingency', costs: [60],
+    blurb: 'Start every run with one protocol already online',
+    apply: null,          // handled at run start, it needs the protocol roll
+  },
+};
+const UNLOCK_LIST = Object.values(UNLOCKS);
+const FREE_AGENT = 'jett';
+
 // ---------------------------------------------------------------- enemies
 const ENEMIES = {
   grunt: { id: 'grunt', hp: 42, r: 15, speed: 92, contact: 0, fireCd: 1.7, range: 560, keep: 300, bullet: { dmg: 11, speed: 340, r: 5 }, credits: 12, color: '#c05a5a' },
@@ -83,4 +128,7 @@ const ENEMIES = {
   brute: { id: 'brute', hp: 165, r: 26, speed: 74, contact: 22, fireCd: 2.6, range: 520, keep: 0, bullet: { dmg: 18, speed: 260, r: 11 }, credits: 34, color: '#b8863c' },
 };
 
-module.exports = { WEAPONS, WEAPON_LIST, AGENTS, AGENT_LIST, PROTOCOLS, ENEMIES };
+module.exports = {
+  WEAPONS, WEAPON_LIST, AGENTS, AGENT_LIST, PROTOCOLS, ENEMIES,
+  UNLOCKS, UNLOCK_LIST, FREE_AGENT,
+};

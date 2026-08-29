@@ -32,14 +32,31 @@ const wait = ms => new Promise(r => setTimeout(r, ms));
   console.log('squad code:', code);
 
   await host.waitForSelector('.acard', { timeout: 5000 });
+  await host.evaluate(() => sendMsg({ t: 'grantmarks', n: 400 }));
+  await wait(300);
+  for (const id of ['agent_sova', 'agent_sage']) await host.evaluate(i => sendMsg({ t: 'unlock', id: i }), id);
+  await wait(400);
   await host.click('.acard:nth-child(3)');            // SIGHT
   await guest.fill('#codeInput', code);
   await guest.click('#joinForm button');
   await guest.waitForSelector('#screen-lobby.active', { timeout: 5000 });
   await guest.waitForSelector('.acard', { timeout: 5000 });
-  await guest.click('.acard:nth-child(2)');           // WARDEN
+  await guest.evaluate(() => sendMsg({ t: 'grantmarks', n: 400 }));
+  await wait(300);
+  await guest.evaluate(() => sendMsg({ t: 'unlock', id: 'agent_sage' }));
   await wait(400);
+  await guest.click('.acard:nth-child(2)');           // WARDEN
+  // give the armoury some marks so the lobby screenshot shows it populated
+  await host.evaluate(() => sendMsg({ t: 'grantmarks', n: 140 }));
+  await wait(400);
+  await host.evaluate(() => sendMsg({ t: 'unlock', id: 'agent_sova' }));
+  await host.evaluate(() => sendMsg({ t: 'unlock', id: 'plating' }));
+  await wait(500);
   await host.screenshot({ path: 'shot-lobby.png' });
+  const armoury = await host.$$eval('.ucard', e => e.length);
+  if (armoury < 6) throw new Error('armoury did not render: ' + armoury);
+  const marks = await host.textContent('#marksCount');
+  console.log('armoury cards:', armoury, '| marks:', marks);
 
   const cards = await host.$$eval('.rcard', e => e.length);
   if (cards !== 2) throw new Error('roster did not show both agents');

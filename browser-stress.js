@@ -34,10 +34,21 @@ const check = (label, cond, extra) => {
   await host.waitForSelector('#screen-lobby.active');
   const code = (await host.textContent('#lobbyCode')).trim();
   await host.waitForSelector('.acard');
-  await host.click('.acard:nth-child(3)');       // SIGHT — the 78-timer ultimate
+  // agents cost marks now; buy them so the test can still pick who it wants
+  const stock = async (page) => {
+    await page.evaluate(() => sendMsg({ t: 'grantmarks', n: 400 }));
+    await wait(300);
+    for (const id of ['agent_sage', 'agent_sova', 'agent_phoenix']) {
+      await page.evaluate(i => sendMsg({ t: 'unlock', id: i }), id);
+    }
+    await wait(400);
+  };
+  await stock(host);
+  await host.click('.acard:nth-child(3)');       // SIGHT — the beam ultimate
   await guest.fill('#codeInput', code);
   await guest.click('#joinForm button');
   await guest.waitForSelector('.acard');
+  await stock(guest);
   await guest.click('.acard:nth-child(4)');      // EMBER — fire zones
   await wait(300);
   await host.click('#btnStart');
@@ -107,6 +118,7 @@ const check = (label, cond, extra) => {
   const spam = async (page) => {
     for (let i = 0; i < 60; i++) {
       await page.evaluate(() => {
+        sendMsg({ t: 'tp', hp: 9999 });   // the run must survive 18s of this
         sendMsg({ t: 'ab' });
         sendMsg({ t: 'tp', ult: 1 });
         sendMsg({ t: 'ult' });
