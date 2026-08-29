@@ -245,14 +245,69 @@ kbd{font-family:var(--mono);font-size:10px;letter-spacing:.1em;text-transform:up
 .wp-dot{width:6px;height:6px;border-radius:50%;background:var(--blood);box-shadow:0 0 8px var(--blood);animation:wp 1.3s ease-in-out infinite}
 @keyframes wp{0%,100%{opacity:.35}50%{opacity:1}}
 
-/* ------------------------------------------------------------ mute (TR) */
-#muteBtn{
-  position:absolute;top:14px;right:16px;width:32px;height:32px;padding:0;pointer-events:auto;
+/* ------------------------------------------------- audio dock + mixer (TR)
+   Lives outside the screens so the levels are reachable from the menu, the
+   lobby and mid-fight. No backdrop-filter anywhere in here — blurring a plate
+   that sits over the live canvas cost 60 -> 28 fps once already. */
+#audioDock{
+  position:fixed;top:14px;right:16px;z-index:960;
+  display:flex;gap:6px;align-items:flex-start;pointer-events:auto;
+}
+#audioDock button{
+  position:relative;width:32px;height:32px;padding:0;
   background:rgba(9,11,16,.85);border:1px solid rgba(255,255,255,.12);cursor:pointer;
   clip-path:polygon(7px 0,100% 0,100% calc(100% - 7px),calc(100% - 7px) 100%,0 100%,0 7px);
   display:grid;place-items:center;transition:border-color .16s,background .16s;
 }
-#muteBtn:hover{border-color:var(--gold);background:rgba(20,25,34,.9)}
+#audioDock button:hover{border-color:var(--gold);background:rgba(20,25,34,.9)}
+#mixBtn svg{width:16px;height:16px;fill:none;stroke:var(--fg-dim);stroke-width:1.8;stroke-linecap:round}
+#mixBtn svg circle{fill:rgba(9,11,16,.95)}
+#mixBtn[aria-expanded="true"]{border-color:var(--gold)}
+#mixBtn[aria-expanded="true"] svg{stroke:var(--gold)}
+
+#mixPanel{
+  position:absolute;top:38px;right:0;width:214px;display:none;
+  background:rgba(9,11,16,.96);border:1px solid rgba(255,255,255,.14);
+  border-left:2px solid var(--gold);
+  clip-path:polygon(0 0,calc(100% - 10px) 0,100% 10px,100% 100%,10px 100%,0 calc(100% - 10px));
+  padding:11px 13px 9px;
+}
+#mixPanel.open{display:block}
+.mix-title{
+  font-size:9px;letter-spacing:.24em;text-transform:uppercase;
+  color:var(--gold);font-weight:700;margin-bottom:9px;
+}
+.mix-row{display:flex;align-items:center;gap:8px;margin-bottom:7px;cursor:pointer}
+.mix-row>span{font-size:10px;letter-spacing:.13em;color:var(--fg-faint);width:46px;flex:none}
+.mix-row>b{font-size:10px;color:var(--fg-dim);width:22px;text-align:right;flex:none}
+.mix-row input[type=range]{
+  /* a range input has an intrinsic width, so it needs min-width:0 to shrink —
+     without it the row overflows and the readout falls outside the plate */
+  -webkit-appearance:none;appearance:none;flex:1 1 0;min-width:0;
+  height:14px;background:none;cursor:pointer;margin:0;
+}
+.mix-row input[type=range]::-webkit-slider-runnable-track{
+  height:4px;background:rgba(255,255,255,.13);border:1px solid rgba(255,255,255,.09);
+}
+.mix-row input[type=range]::-moz-range-track{
+  height:4px;background:rgba(255,255,255,.13);border:1px solid rgba(255,255,255,.09);
+}
+.mix-row input[type=range]::-webkit-slider-thumb{
+  -webkit-appearance:none;appearance:none;width:8px;height:14px;margin-top:-6px;
+  background:var(--gold);border:none;box-shadow:0 0 10px rgba(230,180,80,.5);
+}
+.mix-row input[type=range]::-moz-range-thumb{
+  width:8px;height:14px;border-radius:0;background:var(--gold);border:none;
+}
+.mix-row input[type=range]:focus-visible{outline:1px solid var(--gold);outline-offset:3px}
+.mix-note{font-size:9px;letter-spacing:.1em;color:var(--fg-faint);margin:8px 0 0}
+
+/* below this width the centred screens run to the edges and would slide under
+   the dock, so give them room for it */
+@media (max-width:1080px){
+  .menu-wrap,.lobby-wrap,.res-wrap{padding-right:86px}
+}
+
 #muteBtn svg{width:17px;height:17px;fill:var(--fg-dim);stroke:var(--fg-dim);stroke-width:1.7;stroke-linecap:round}
 #muteBtn svg path{fill:none}
 #muteBtn svg path:first-child{fill:var(--fg-dim);stroke:none}

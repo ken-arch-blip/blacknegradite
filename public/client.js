@@ -15,6 +15,16 @@ function show(name) {
   $('screen-' + name).classList.add('active');
 }
 
+// The music never cuts between states — the one consistent complaint in the
+// audio study this was built from was that a hard switch between the calm and
+// combat tracks jolted players out of the game. Every track shares a clock and
+// a key, so a crossfade lands in time and in tune.
+let musicWant = 'menu';
+function musicState(name, fade) {
+  musicWant = name;
+  try { Sfx.music.set(name, fade); } catch (e) { /* audio is optional */ }
+}
+
 // ------------------------------------------------------------------ state
 const S = {
   ws: null, id: null, code: null, isHost: false, catalog: null,
@@ -31,7 +41,30 @@ const S = {
   keys: {}, mouse: { x: 0, y: 0 }, mouseDown: false,
   lastInput: 0, view: { z: 1, ox: 0, oy: 0 },
   nearShop: null, choicesOpen: false,
+  // --- juice. hitstop freezes what the eye tracks (not the sim, which is the
+  // server's) for a few frames so a kill lands with weight.
+  hitstop: 0, lastStop: -9,
+  // --- camera. The base framing is still the whole room; these ride on top:
+  // a small punch-in for big moments and a lean toward where you are aiming.
+  cam: { x: 0, y: 0, tx: 0, ty: 0 },
+  zoom: 1, zoomT: 1, zoomHold: 0,
 };
+
+// Hit stop, in seconds. 40–80ms is the window where an impact reads as heavy
+// without the game feeling like it dropped frames; the boss gets more because
+// it happens once. The cooldown stops a busy room from chaining freezes into
+// permanent slow motion.
+function hitstop(sec, cooldown) {
+  if (S.t - S.lastStop < (cooldown === undefined ? 0.12 : cooldown)) return;
+  S.lastStop = S.t;
+  S.hitstop = Math.min(0.26, Math.max(S.hitstop, sec));
+}
+
+// Punch the camera in by `amount` for `hold` seconds, then let it drift back.
+function camPunch(amount, hold) {
+  S.zoomT = Math.max(S.zoomT, clamp(amount, 1, 1.22));
+  S.zoomHold = Math.max(S.zoomHold, hold || 0.4);
+}
 
 const AGENT_KEYS = ['jett', 'sage', 'sova', 'phoenix'];
 
@@ -127,8 +160,64 @@ $('joinForm').onsubmit = e => {
 };
 const muteBtn = $('muteBtn');
 function syncMute() { muteBtn.classList.toggle('muted', Sfx.muted); }
-muteBtn.onclick = () => { Sfx.toggle(); syncMute(); if (!Sfx.muted) Sfx.ui(); };
+muteBtn.onclick = () => {
+  const m = Sfx.toggle();
+  syncMute();
+  if (!m) { Sfx.ui(); musicState(musicWant, 0.8); }
+};
 syncMute();
+
+// ------------------------------------------------------------- audio mixer
+// Testers in the study behind this could not turn anything down and said so;
+// three sliders is a cheap fix and lets the music sit where each player wants.
+const mixPanel = $('mixPanel');
+const mixBtn = $('mixBtn');
+function syncMix() {
+  const v = Sfx.volumes;
+  for (const k of ['master', 'music', 'sfx']) {
+    const el = $('vol_' + k);
+    if (!el) continue;
+    el.value = String(Math.round(v[k] * 100));
+    const out = $('volv_' + k);
+    if (out) out.textContent = Math.round(v[k] * 100);
+  }
+}
+if (mixBtn && mixPanel) {
+  mixBtn.onclick = () => {
+    const open = mixPanel.classList.toggle('open');
+    mixBtn.setAttribute('aria-expanded', open ? 'true' : 'false');
+    if (open) { syncMix(); Sfx.ui(); }
+  };
+  // the outside-click close listens on pointerdown, so the panel and its own
+  // button have to stop that same event or the panel would shut on every drag
+  mixBtn.addEventListener('pointerdown', e => e.stopPropagation());
+  mixPanel.addEventListener('pointerdown', e => e.stopPropagation());
+  document.addEventListener('pointerdown', () => {
+    if (mixPanel.classList.contains('open')) {
+      mixPanel.classList.remove('open');
+      mixBtn.setAttribute('aria-expanded', 'false');
+    }
+  });
+  for (const k of ['master', 'music', 'sfx']) {
+    const el = $('vol_' + k);
+    if (!el) continue;
+    el.oninput = () => {
+      Sfx.setVolume(k, el.value / 100);
+      const out = $('volv_' + k);
+      if (out) out.textContent = el.value;
+    };
+    // a preview on release, so you can hear what you just set
+    el.onchange = () => { if (k !== 'music') Sfx.uiBig(); };
+  }
+  syncMix();
+}
+
+// The browser will not make a sound before a gesture, so the opening track
+// starts on whatever the player touches first.
+window.addEventListener('pointerdown', function startMusic() {
+  window.removeEventListener('pointerdown', startMusic);
+  setTimeout(() => musicState(musicWant, 1.2), 120);
+}, { once: false });
 
 $('btnStart').onclick = () => sendMsg({ t: 'start' });
 $('btnAgain').onclick = () => sendMsg({ t: 'again' });
@@ -152,6 +241,7 @@ function handle(m) {
       S.id = m.id; S.code = m.code; S.isHost = m.host;
       $('lobbyCode').textContent = m.code;
       show('lobby');
+      musicState('menu');
       break;
     case 'roster': {
       S.isHost = (m.host === S.id);
@@ -167,15 +257,23 @@ function handle(m) {
     }
     case 'runstart':
       S.particles.length = 0; S.floaters.length = 0; S.rings.length = 0;
+      S.hitstop = 0; S.zoom = S.zoomT = 1; S.zoomHold = 0;
+      S.cam.x = S.cam.y = 0;
       $('feed').innerHTML = '';
       show('game'); resize();
+      musicState('combat', 2.2);
       break;
     case 'room':
       S.arena = m.arena; S.roomIdx = m.index; S.roomTot = m.total;
       S.ents.clear(); S.enemies.clear(); S.bullets.clear(); S.bossR = null;
+      S.hitstop = 0; S.zoom = S.zoomT = 1; S.zoomHold = 0;
+      S.cam.x = S.cam.y = 0;
       buildFloor();
       $('hudBiome').textContent = biome().name;
       $('bossBar').classList.toggle('hidden', m.kind !== 'boss');
+      // A shop is the safe beat between fights, so it gets the calm track and
+      // a long fade; the boss track waits until VERITY is actually in the room.
+      musicState(m.kind === 'shop' ? 'shop' : 'combat', m.kind === 'shop' ? 2.4 : 1.8);
       break;
     case 's':
       applySnapshot(m);
@@ -185,8 +283,12 @@ function handle(m) {
       break;
     case 'ev': onEvent(m); break;
     case 'evb': for (let i = 0; i < m.ev.length; i++) onEvent(m.ev[i]); break;
-    case 'runover': renderResults(m); show('results'); if (m.won) Sfx.win(); else Sfx.fail(); break;
-    case 'tolobby': show('lobby'); break;
+    case 'runover':
+      renderResults(m); show('results');
+      if (m.won) Sfx.win(); else Sfx.fail();
+      musicState('menu', 2.8);
+      break;
+    case 'tolobby': show('lobby'); musicState('menu', 1.4); break;
     case 'err': $('menuErr').textContent = m.m; break;
   }
 }
@@ -513,15 +615,21 @@ function onEvent(m) {
     case 'shot': muzzle(m.x, m.y, m.a, m.k); Sfx.shot(m.k); break;
     case 'dmg':
       Sfx.hit(m.c);
+      if (m.c) hitstop(0.055);          // crits get the longer freeze
       if (S.floaters.length < MAX_FLOATERS) {
         S.floaters.push({ x: m.x, y: m.y, text: String(m.v), color: m.c ? '#ffd484' : '#ffffff', life: 0.75, vy: -50, big: !!m.c });
       }
       break;
-    case 'die': burst(m.x, m.y, m.c || '#e6b450', 16); Sfx.kill(); break;
+    case 'die': burst(m.x, m.y, m.c || '#e6b450', 16); Sfx.kill(); hitstop(0.042); break;
     case 'spark': burst(m.x, m.y, m.k ? '#ffb0a8' : '#ffe6a8', 4, 90); break;
 
     case 'phit':
-      if (m.id === S.id) { S.shake = Math.max(S.shake, 7); Sfx.hurt(); }
+      if (m.id === S.id) {
+        S.shake = Math.max(S.shake, 7);
+        Sfx.hurt();
+        hitstop(0.06, 0.25);
+        camPunch(1.03, 0.18);
+      }
       burst(m.x, m.y, '#ff6b60', 8);
       break;
     case 'down': addFeed(`<b>${esc(m.name)}</b> is down`, 'blood'); Sfx.down(); break;
@@ -540,26 +648,46 @@ function onEvent(m) {
     case 'reload': if (m.id === S.id) Sfx.reload(); break;
     case 'reloaded': if (m.id === S.id) Sfx.reloaded(); break;
     case 'ability': abilityFx(m); Sfx.ability(m.agent); break;
-    case 'ult': addFeed(`<b>${esc(m.name)}</b>`, 'violet'); Sfx.ult(); break;
-    case 'bossin': addFeed(`<b>${esc(m.name)}</b> is in the room`, 'blood'); Sfx.bossIn(); break;
-    case 'bossphase': S.shake = Math.max(S.shake, 16); addFeed(`VERITY — <b>phase ${m.phase}</b>`, 'blood'); Sfx.bossPhase(); break;
+    case 'ult':
+      addFeed(`<b>${esc(m.name)}</b>`, 'violet');
+      Sfx.ult();
+      camPunch(1.05, 0.55);
+      break;
+    case 'bossin':
+      addFeed(`<b>${esc(m.name)}</b> is in the room`, 'blood');
+      Sfx.bossIn();
+      camPunch(1.09, 1.5);              // the entrance gets a slow push in
+      musicState('boss', 2.6);
+      break;
+    case 'bossphase':
+      S.shake = Math.max(S.shake, 16);
+      addFeed(`VERITY — <b>phase ${m.phase}</b>`, 'blood');
+      Sfx.bossPhase();
+      hitstop(0.11, 0.4);
+      camPunch(1.07, 0.7);
+      break;
     case 'bosscharge': S.shake = Math.max(S.shake, 5); Sfx.charge(); break;
     case 'bossslam':
       S.shake = Math.max(S.shake, 14);
       addRing(m.x, m.y, 20, 300, 0.5, '#ffd93b');
       Sfx.slam();
+      hitstop(0.07, 0.3);
+      camPunch(1.04, 0.25);
       break;
     case 'bossdead':
       S.shake = Math.max(S.shake, 22);
       burst(m.x, m.y, '#ffd93b', 90, 340);
       addRing(m.x, m.y, 20, 460, 0.9, '#ffd93b');
-      Sfx.bossPhase();
+      Sfx.bossDown();
+      hitstop(0.24, 0);
+      camPunch(1.13, 1.3);
       break;
     case 'boom':
       S.shake = Math.max(S.shake, 8);
       addRing(m.x, m.y, 10, Math.max(12, m.r), 0.35, '#ff8a5c');
       Sfx.slam();
       burst(m.x, m.y, '#ff8a5c', 18);
+      hitstop(0.04);
       break;
     case 'rebirth': burst(m.x, m.y, '#ff8a5c', 40, 260); addFeed('<b>Run It Back</b>', 'violet'); break;
   }
@@ -651,13 +779,18 @@ if (window.ResizeObserver) {
 
 window.addEventListener('keydown', e => {
   if (!$('screen-game').classList.contains('active')) return;
+  // a focused volume slider owns its arrow keys, but must not swallow WASD —
+  // getting stuck unable to move because you nudged a slider would be worse
+  // than the problem it fixes
+  const ae = document.activeElement;
+  if (ae && ae.tagName === 'INPUT' && /^(Arrow|Home|End|Page)/.test(e.code)) return;
   if (e.repeat) { S.keys[e.code] = 1; return; }
   S.keys[e.code] = 1;
   if (e.code === 'KeyR') sendMsg({ t: 'rl' });
   if (e.code === 'KeyQ') sendMsg({ t: 'ab' });
   if (e.code === 'KeyF') sendMsg({ t: 'ult' });
   if (e.code === 'KeyE') sendMsg({ t: 'buy' });
-  if (e.code === 'KeyM') { Sfx.toggle(); syncMute(); }
+  if (e.code === 'KeyM') { const m = Sfx.toggle(); syncMute(); if (!m) musicState(musicWant, 0.8); }
   if (['KeyQ', 'KeyF', 'KeyR', 'KeyE', 'Space'].includes(e.code)) e.preventDefault();
 });
 window.addEventListener('keyup', e => { S.keys[e.code] = 0; });
@@ -1048,8 +1181,13 @@ function frame() {
   let dt = (now - lastFrame) / 1000; lastFrame = now;
   if (dt > 0.1) dt = 0.1;
   S.t += dt;
+  // Hit stop freezes the picture, not the loop. Everything keeps drawing and
+  // the server keeps simulating; interpolation simply stops advancing, then
+  // catches up on its own when the freeze lifts.
+  let vdt = dt;
+  if (S.hitstop > 0) { S.hitstop -= dt; vdt = 0; }
   try {
-    if ($('screen-game').classList.contains('active') && S.arena) { pumpInput(); step(dt); draw(dt); }
+    if ($('screen-game').classList.contains('active') && S.arena) { pumpInput(); step(vdt); draw(dt); }
   } catch (err) {
     if (frameErrors++ < 5) console.error('frame error:', err);
     if (frameErrors === 5) console.error('further frame errors suppressed');
@@ -1098,6 +1236,30 @@ function step(dt) {
   }
 
   S.shake = Math.max(0, S.shake - dt * 40);
+
+  // ---------------------------------------------------------------- camera
+  // Base framing stays "the whole room fits", which is what makes this read
+  // like Soul Knight. On top of that the camera leans a little toward where
+  // you are aiming and punches in for big beats; both are clamped so the room
+  // can never slide off the edge of the frame.
+  if (S.zoomHold > 0) S.zoomHold -= dt;
+  else S.zoomT = lerp(S.zoomT, 1, smooth(dt, 3.2));
+  // in fast, out slower — a punch that snaps back reads as a glitch, one that
+  // takes all day leaves the room framed wrong long after the moment passed
+  S.zoom = lerp(S.zoom, S.zoomT, smooth(dt, S.zoom < S.zoomT ? 9 : 5.5));
+  if (Math.abs(S.zoom - 1) < 0.004 && S.zoomHold <= 0) { S.zoom = 1; S.zoomT = 1; }
+
+  const self = S.ents.get(S.id);
+  if (self) {
+    // look-ahead: the target sits between the agent and where they point, so
+    // you see a little more of what you are about to shoot into
+    const reach = 130;
+    S.cam.tx = self.rx + Math.cos(self.rang) * reach;
+    S.cam.ty = self.ry + Math.sin(self.rang) * reach;
+    if (S.cam.x === 0 && S.cam.y === 0) { S.cam.x = S.cam.tx; S.cam.y = S.cam.ty; }
+    S.cam.x = lerp(S.cam.x, S.cam.tx, smooth(dt, 3.4));
+    S.cam.y = lerp(S.cam.y, S.cam.ty, smooth(dt, 3.4));
+  }
 
   if (S.arena) {
     const A = S.arena;
@@ -1148,9 +1310,19 @@ function draw() {
 
   // fit the whole room on screen — Soul Knight reads the same way
   const availW = VW - 36, availH = VH - 150;
-  const z = clamp(Math.min(availW / A.w, availH / A.h), 0.35, 1.25);
-  const ox = (VW - A.w * z) / 2;
-  const oy = 96 + (availH - A.h * z) / 2;
+  const zBase = clamp(Math.min(availW / A.w, availH / A.h), 0.35, 1.25);
+  const z = zBase * S.zoom;
+
+  // Centre on the follow target while zoomed in, then clamp back toward the
+  // fit-centre by exactly the slack the zoom created. At zoom 1 the slack is
+  // zero and this collapses to the old framing, so the default view is
+  // unchanged and the pan can never expose an edge.
+  const centX = (VW - A.w * z) / 2;
+  const centY = 96 + (availH - A.h * z) / 2;
+  const slackX = Math.max(0, (A.w * z - availW) / 2);
+  const slackY = Math.max(0, (A.h * z - availH) / 2);
+  const ox = slackX ? clamp(VW / 2 - S.cam.x * z, centX - slackX, centX + slackX) : centX;
+  const oy = slackY ? clamp((96 + availH / 2) - S.cam.y * z, centY - slackY, centY + slackY) : centY;
   S.view = { z, ox, oy };
 
   const sh = S.shake;
@@ -1159,10 +1331,18 @@ function draw() {
 
   // The floor and wall layers are static per room, so pre-scale them once to
   // their on-screen size and blit 1:1. Rescaling two arena-sized surfaces every
-  // frame was the single biggest cost left in the renderer.
-  ensureScaledLayers(A, z);
+  // frame was the single biggest cost left in the renderer — so the bake stays
+  // pinned to the *base* zoom and the punch rides as a cheap blit scale
+  // instead of re-rasterising two room-sized layers on every frame of a zoom.
+  ensureScaledLayers(A, zBase);
+  // sizing the blit off the baked bitmap (not off A.w * z) keeps a zoom of 1
+  // an exact 1:1 copy, so the room is never resampled while nothing is happening
+  const pz = S.zoom;
 
-  if (scaledFloor && !DBG.skip.floor) ctx.drawImage(scaledFloor, Math.round(ox + shx), Math.round(oy + shy));
+  if (scaledFloor && !DBG.skip.floor) {
+    ctx.drawImage(scaledFloor, Math.round(ox + shx), Math.round(oy + shy),
+      scaledFloor.width * pz, scaledFloor.height * pz);
+  }
 
   ctx.save();
   ctx.translate(ox + shx, oy + shy);
@@ -1206,7 +1386,10 @@ function draw() {
 
   // walls on top so blocks properly occlude what stands behind them
   ctx.restore();
-  if (scaledWall && !DBG.skip.walls) ctx.drawImage(scaledWall, Math.round(ox + shx), Math.round(oy + shy));
+  if (scaledWall && !DBG.skip.walls) {
+    ctx.drawImage(scaledWall, Math.round(ox + shx), Math.round(oy + shy),
+      scaledWall.width * pz, scaledWall.height * pz);
+  }
   ctx.save();
   ctx.translate(ox + shx, oy + shy);
   ctx.scale(z, z);
@@ -2186,7 +2369,8 @@ function vignette() {
 // every button gets a click, and the agent cards get a confirm tone
 document.addEventListener('click', (e) => {
   const t = e.target.closest('button, .pfp-drop, .pcard');
-  if (!t || t.id === 'muteBtn') return;
+  // the audio dock makes its own noises (or deliberately none, when muting)
+  if (!t || t.id === 'muteBtn' || t.id === 'mixBtn') return;
   if (t.classList.contains('pcard') || t.classList.contains('btn-primary')) Sfx.uiBig();
   else Sfx.ui();
 }, true);

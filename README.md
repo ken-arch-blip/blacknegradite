@@ -129,6 +129,7 @@ node run-stress.js          # four clients spamming abilities and fire; asserts
                             # the server survives and measures bandwidth
 node run-browser-stress.js  # ability-ring regression, frozen-loop detection,
                             # and a bullet-flood frame-rate test
+node run-polish.js          # hit stop, camera punch, music crossfades, mixer
 node run-profile.js         # bisects frame cost by disabling each draw stage
 ```
 
@@ -138,7 +139,34 @@ node run-profile.js         # bisects frame cost by disabling each draw stage
 
 Every sound is synthesised at runtime with WebAudio — no audio files, no extra requests, nothing to 404. `public/audio.js` builds each effect from oscillators and filtered noise: gunfire has a different character per weapon, hits and crits are distinct, VERITY has its own low roar and phase-change hit, and the UI has click and confirm tones. Sounds are throttled per type and voice-capped so a held Odin can't turn into a wall of noise.
 
-Browsers block audio until the first gesture, so the context is created lazily on the first click or keypress. Mute with the button top-right or the **M** key; the choice is remembered. If a machine has no audio device the whole thing fails silently and the game plays on.
+The mix runs on three buses — `sfx` and `music` into a `master`, and the master through one compressor so a bullet-hell plus a boss track can't clip. Browsers block audio until the first gesture, so the context is created lazily on the first click or keypress. Mute with the button top-right or the **M** key; the choice is remembered. If a machine has no audio device the whole thing fails silently and the game plays on.
+
+### Music
+
+Four tracks, all synthesised the same way, all on one shared clock at 104 BPM in A minor:
+
+| Track | Where | What it is |
+|---|---|---|
+| `menu` | menu, lobby, results | a slow breathing pad, nothing percussive |
+| `shop` | supply rooms | soft arpeggio over a heartbeat kick — the safe beat between fights |
+| `combat` | fight rooms | driving eighths, hat grid, a minor riff on top |
+| `boss` | once VERITY is actually in the room | half-time weight, a sixteenth sub line, a tritone stab |
+
+It's a step sequencer with a 120ms lookahead, not a set of loop files, which is what makes the transitions work: because every track shares the clock and the key, a crossfade lands in time and in tune, and nothing ever hard-cuts. That's deliberate. Heqing Chen's *Polishing and Fitting Game Music and Sound Effects to Improve Player Immersion* (Northeastern, 2021) playtested exactly this game shape — a calm area track and a tense combat track — and the loudest complaint in the first round was the **switch between them**: "abrupt conversion", "too nervous". Every state change here is a 1.4–2.8s fade, and a track keeps playing notes all the way down rather than stopping the instant it's no longer current.
+
+Two more findings from that study are wired in directly. Testers kept saying individual effects were too quiet or that they "did not notice" one — so the ability sounds are now four distinct *timbres* rather than four pitches of the same sound (DART is a rising whip of air, WARDEN a struck bell, SIGHT a scanning sweep, EMBER an ignition), and killing VERITY gets a dedicated fanfare that ducks the music under it instead of reusing the phase-change hit. And the study's other complaint was structural — there was no volume control at all — so the dock at top-right has master, music and effects sliders, remembered per browser, reachable from the menu as well as mid-fight.
+
+## Game feel
+
+Three layers on top of the hits, none of which touch the simulation — the server stays authoritative and none of this is sent over the wire.
+
+**Hit stop.** A few frames of frozen picture on impact, which is where weight comes from. The loop keeps running and the server keeps simulating; only interpolation stops advancing, then catches up on its own. 42ms on a kill, 55ms on a crit, 70ms on a slam, 110ms on a phase change, 240ms when VERITY dies. There is a 120ms cooldown between freezes and a 260ms ceiling, because the failure mode here is a busy room chaining freezes into permanent slow motion — `run-polish.js` fires sixty kills back to back and asserts time still advances normally.
+
+**Camera punch.** The base framing is still "the whole room fits", which is what makes this read like Soul Knight, so the punch rides on top of it: up to 1.13× on a boss death, 1.09× on the entrance, 1.03× when you take a hit. It goes in fast and comes out slower — a punch that snaps back reads as a glitch. The pan is clamped to exactly the slack the zoom created, so at 1× it collapses to the old framing and the room edge can never leave the frame. When there is slack, the camera leans ~130px toward where you're aiming.
+
+The zoom deliberately does **not** re-bake the floor and wall layers. Those are pre-scaled once per room at the base zoom and blitted; the punch is applied as a blit scale instead, so zooming costs one scaled `drawImage` rather than re-rasterising two room-sized surfaces every frame. At 1× the blit is sized off the bitmap, so it stays an exact 1:1 copy and nothing is resampled while nothing is happening.
+
+**Everything at once.** A kill now lands as freeze → shake → flash → particles → sound, with the shake scaled to the event (7px on a player hit, 14 on a slam, 22 on a boss death) rather than one size for everything.
 
 ## Interface
 
@@ -209,9 +237,10 @@ Both set `BM_TEST=1`, which enables a teleport/debug message so tests can place 
 
 ## How it's built
 
-- `server.js` — authoritative simulation at 30Hz, snapshots at 20Hz. Clients send intent only (movement bits, aim angle, "I pressed Q"). Positions, damage, loot, boss AI and the run state machine all live here, so a modified client can't shoot through walls or hand itself protocols.
+- `server.js` — authoritative simulation at 30Hz, snapshots at 30Hz. Clients send intent only (movement bits, aim angle, "I pressed Q"). Positions, damage, loot, boss AI and the run state machine all live here, so a modified client can't shoot through walls or hand itself protocols.
 - `data.js` — all the content: guns, agents, protocols, enemy archetypes. Tuning lives here, one file, plain numbers.
-- `public/client.js` — canvas renderer. Snapshot interpolation, baked floor layers per room, biome palettes, particles, screen shake, and VERITY's face.
+- `public/client.js` — canvas renderer. Snapshot interpolation, baked floor layers per room, biome palettes, particles, screen shake, hit stop, camera punch, and VERITY's face.
+- `public/audio.js` — the whole mix: synthesised effects, the four-track music sequencer, and the three volume buses.
 - Avatars are centre-cropped and downscaled to 128px JPEG in the browser, so they cost ~6KB and get relayed once, not per frame.
 
 ## Known rough edges
