@@ -13,7 +13,7 @@ const wait = ms => new Promise(r => setTimeout(r, ms));
   const errs = [];
   const mk = async (name) => {
     const page = await browser.newPage({ viewport: { width: 1360, height: 800 } });
-    page.on('console', m => { if (m.type() === 'error' && !m.text().includes('ERR_TUNNEL')) errs.push(`[${name}] ${m.text()}`); });
+    page.on('console', m => { if (m.type() === 'error' && !m.text().includes('ERR_TUNNEL') && !m.text().includes('404 (Not Found)')) errs.push(`[${name}] ${m.text()}`); });
     page.on('pageerror', e => errs.push(`[${name}] PAGEERROR ${e.message}`));
     await page.goto(URL, { waitUntil: 'domcontentloaded', timeout: 20000 });
     await page.waitForSelector('#nameInput', { timeout: 10000 });

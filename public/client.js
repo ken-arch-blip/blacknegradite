@@ -78,7 +78,7 @@ function connect(then) {
   const proto = location.protocol === 'https:' ? 'wss' : 'ws';
   S.ws = new WebSocket(`${proto}://${location.host}`);
   S.ws.onopen = () => then();
-  S.ws.onmessage = e => handle(JSON.parse(e.data));
+  S.ws.onmessage = e => { try { handle(JSON.parse(e.data)); } catch (err) { console.error('message error:', err); } };
   S.ws.onclose = () => addFeed('Connection lost.', 'blood');
   S.ws.onerror = () => { $('menuErr').textContent = 'Could not reach the server.'; };
 }
@@ -147,8 +147,14 @@ function handle(m) {
       $('hudRoom').previousElementSibling.textContent = biome().name;
       $('bossBar').classList.toggle('hidden', m.kind !== 'boss');
       break;
-    case 's': applySnapshot(m); break;
+    case 's':
+      applySnapshot(m);
+      // events now ride inside the snapshot instead of arriving as their own frames
+      if (m.ev) for (let i = 0; i < m.ev.length; i++) onEvent(m.ev[i]);
+      if (m.me && m.me.ev) for (let i = 0; i < m.me.ev.length; i++) onEvent(m.me.ev[i]);
+      break;
     case 'ev': onEvent(m); break;
+    case 'evb': for (let i = 0; i < m.ev.length; i++) onEvent(m.ev[i]); break;
     case 'runover': renderResults(m); show('results'); break;
     case 'tolobby': show('lobby'); break;
     case 'err': $('menuErr').textContent = m.m; break;
@@ -377,7 +383,11 @@ function openChoices(list) {
 function onEvent(m) {
   switch (m.kind) {
     case 'banner': showBanner(m.text, m.sub, m.tone); break;
-    case 'dmg': S.floaters.push({ x: m.x, y: m.y, text: String(m.v), color: m.c ? '#ffd484' : '#ffffff', life: 0.75, vy: -50, big: !!m.c }); break;
+    case 'dmg':
+      if (S.floaters.length < MAX_FLOATERS) {
+        S.floaters.push({ x: m.x, y: m.y, text: String(m.v), color: m.c ? '#ffd484' : '#ffffff', life: 0.75, vy: -50, big: !!m.c });
+      }
+      break;
     case 'die': burst(m.x, m.y, m.c || '#e6b450', 16); break;
     case 'spark': burst(m.x, m.y, m.k ? '#ffb0a8' : '#ffe6a8', 4, 90); break;
     case 'shot': muzzle(m.x, m.y, m.a, m.k); break;
@@ -386,7 +396,7 @@ function onEvent(m) {
     case 'revived': addFeed(`<b>${esc(m.name)}</b> back up`, 'jade'); break;
     case 'out': addFeed(`<b>${esc(m.name)}</b> bled out`, 'blood'); break;
     case 'wave': addFeed(`Wave <b>${m.n}</b> of ${m.of}`, 'gold'); break;
-    case 'clear': S.rings.push({ x: 0, y: 0, r: 0, max: 0, full: 1, life: 0.6, color: '#3fd6a8' }); break;
+    case 'clear': break;
     case 'portal': addFeed(`<b>${esc(m.by)}</b> picked the ${m.kind === 'none' ? 'exit' : m.kind} door`, 'jade'); break;
     case 'protocol': addFeed(`<b>${esc(m.name)}</b> online`, 'gold'); break;
     case 'bought': addFeed(`bought <b>${esc(m.name)}</b>`, 'gold'); break;
@@ -401,27 +411,33 @@ function onEvent(m) {
     case 'bosscharge': S.shake = Math.max(S.shake, 5); break;
     case 'bossslam':
       S.shake = Math.max(S.shake, 14);
-      S.rings.push({ x: m.x, y: m.y, r: 20, max: 300, life: 0.5, color: '#ffd93b' });
+      addRing(m.x, m.y, 20, 300, 0.5, '#ffd93b');
       break;
     case 'bossdead':
       S.shake = Math.max(S.shake, 22);
       burst(m.x, m.y, '#ffd93b', 90, 340);
-      S.rings.push({ x: m.x, y: m.y, r: 20, max: 460, life: 0.9, color: '#ffd93b' });
+      addRing(m.x, m.y, 20, 460, 0.9, '#ffd93b');
       break;
     case 'boom':
       S.shake = Math.max(S.shake, 8);
-      S.rings.push({ x: m.x, y: m.y, r: 10, max: m.r, life: 0.35, color: '#ff8a5c' });
+      addRing(m.x, m.y, 10, Math.max(12, m.r), 0.35, '#ff8a5c');
       burst(m.x, m.y, '#ff8a5c', 18);
       break;
     case 'rebirth': burst(m.x, m.y, '#ff8a5c', 40, 260); addFeed('<b>Run It Back</b>', 'violet'); break;
   }
 }
 
+const MAX_RINGS = 24;
+function addRing(x, y, r, max, dur, color) {
+  if (S.rings.length > MAX_RINGS) S.rings.shift();
+  S.rings.push({ x, y, r, max, dur, life: dur, color });
+}
+
 function abilityFx(m) {
   const colors = { jett: '#5aa9ff', sage: '#3fd6a8', sova: '#8b7bf0', phoenix: '#ff8a5c' };
   const c = colors[m.agent] || '#fff';
   burst(m.x, m.y, c, 22, 200);
-  S.rings.push({ x: m.x, y: m.y, r: 12, max: m.agent === 'sova' ? 520 : 200, life: 0.55, color: c });
+  addRing(m.x, m.y, 12, m.agent === 'sova' ? 520 : 200, 0.55, c);
 }
 
 function addFeed(html, cls) {
@@ -442,14 +458,17 @@ function showBanner(text, sub, tone) {
   $('banner').appendChild(d);
   setTimeout(() => d.remove(), 2700);
 }
+const MAX_PARTICLES = 550, MAX_FLOATERS = 60;
 function burst(x, y, color, n, sp) {
   sp = sp || 190;
+  n = Math.min(n, Math.max(0, MAX_PARTICLES - S.particles.length));
   for (let i = 0; i < n; i++) {
     const a = Math.random() * TAU, s = 40 + Math.random() * sp;
     S.particles.push({ x, y, vx: Math.cos(a) * s, vy: Math.sin(a) * s, life: 0.3 + Math.random() * 0.4, max: 0.7, color, r: 1.4 + Math.random() * 2.6 });
   }
 }
 function muzzle(x, y, a, kind) {
+  if (S.particles.length > MAX_PARTICLES - 10) return;
   for (let i = 0; i < 5; i++) {
     const ang = a + (Math.random() - 0.5) * 0.5;
     const s = 120 + Math.random() * 220;
@@ -612,6 +631,7 @@ function buildFloorTiles() {
   g.globalCompositeOperation = 'multiply';
   g.fillStyle = 'rgba(118,118,138,1)';
   g.fillRect(0, 0, A.w, A.h);
+  paintLampCones(g, A, B);
   g.globalCompositeOperation = 'lighter';
   for (const L of A.lights) {
     const rg = g.createRadialGradient(L.x, L.y, 1, L.x, L.y, L.r);
@@ -625,6 +645,8 @@ function buildFloorTiles() {
 
   floorLayer = c;
   seedMotes();
+  buildWallLayer();
+  invalidateScaled();
 }
 
 function seedMotes() {
@@ -701,6 +723,7 @@ function buildFloorProcedural() {
   for (const p of (A.props || [])) drawProp(g, p, B);
 
   // ---- ambient light pools
+  paintLampCones(g, A, B);
   g.globalCompositeOperation = 'lighter';
   for (const L of A.lights) {
     const rg = g.createRadialGradient(L.x, L.y, 1, L.x, L.y, L.r);
@@ -713,6 +736,8 @@ function buildFloorProcedural() {
   g.globalCompositeOperation = 'source-over';
   floorLayer = c;
   seedMotes();
+  buildWallLayer();
+  invalidateScaled();
 }
 
 function drawProp(g, p, B) {
@@ -859,13 +884,21 @@ function drawProp(g, p, B) {
 
 // ================================================================== RENDER
 let lastFrame = performance.now();
+let frameErrors = 0;
 function frame() {
+  // Always re-schedule first. If draw() throws, the loop must survive — losing
+  // the rAF chain freezes the whole game with no way back.
+  requestAnimationFrame(frame);
   const now = performance.now();
   let dt = (now - lastFrame) / 1000; lastFrame = now;
   if (dt > 0.1) dt = 0.1;
   S.t += dt;
-  if ($('screen-game').classList.contains('active') && S.arena) { pumpInput(); step(dt); draw(dt); }
-  requestAnimationFrame(frame);
+  try {
+    if ($('screen-game').classList.contains('active') && S.arena) { pumpInput(); step(dt); draw(dt); }
+  } catch (err) {
+    if (frameErrors++ < 5) console.error('frame error:', err);
+    if (frameErrors === 5) console.error('further frame errors suppressed');
+  }
 }
 requestAnimationFrame(frame);
 
@@ -920,6 +953,10 @@ function step(dt) {
   }
 }
 
+// Debug switches so a profiling harness can bisect the frame cost. All off by
+// default; nothing reads them in normal play.
+const DBG = (window.__DBG = { skip: {} });
+
 function draw() {
   const A = S.arena;
   ctx.clearRect(0, 0, VW, VH);
@@ -932,17 +969,23 @@ function draw() {
   S.view = { z, ox, oy };
 
   const sh = S.shake;
-  ctx.save();
-  ctx.translate(ox + (sh ? (Math.random() - .5) * sh : 0), oy + (sh ? (Math.random() - .5) * sh : 0));
-  ctx.scale(z, z);
+  const shx = sh ? (Math.random() - .5) * sh : 0;
+  const shy = sh ? (Math.random() - .5) * sh : 0;
 
-  // floor
-  if (floorLayer) ctx.drawImage(floorLayer, 0, 0, A.w, A.h);
-  drawLampCones(A);
-  drawMotes();
+  // The floor and wall layers are static per room, so pre-scale them once to
+  // their on-screen size and blit 1:1. Rescaling two arena-sized surfaces every
+  // frame was the single biggest cost left in the renderer.
+  ensureScaledLayers(A, z);
+
+  if (scaledFloor && !DBG.skip.floor) ctx.drawImage(scaledFloor, Math.round(ox + shx), Math.round(oy + shy));
+
+  ctx.save();
+  ctx.translate(ox + shx, oy + shy);
+  ctx.scale(z, z);
+  if (!DBG.skip.motes) drawMotes();
 
   // zones under everything
-  for (const [x, y, r, kind, t] of (S.snap ? S.snap.zn : [])) drawZone(x, y, r, kind, t);
+  if (S.snap && !DBG.skip.zones) for (let i = 0; i < S.snap.zn.length; i++) drawZone(S.snap.zn[i]);
 
   // pickups
   for (const [pid, type, x, y, wep] of (S.snap ? S.snap.pk : [])) drawPickup(type, x, y, wep);
@@ -954,40 +997,46 @@ function draw() {
   }
 
   // rings (shockwaves)
-  for (const r of S.rings) {
-    const p = 1 - r.life / (r.full ? 0.6 : (r.max > 400 ? 0.9 : 0.5));
-    ctx.strokeStyle = r.color;
-    ctx.globalAlpha = clamp(1 - p, 0, 1) * 0.8;
+  for (const ring of S.rings) {
+    const p = clamp(1 - ring.life / ring.dur, 0, 1);
+    const rad = Math.max(0.5, ring.r + (ring.max - ring.r) * p);
+    ctx.strokeStyle = ring.color;
+    ctx.globalAlpha = (1 - p) * 0.8;
     ctx.lineWidth = 5 * (1 - p) + 1;
-    ctx.beginPath(); ctx.arc(r.x, r.y, r.r + (r.max - r.r) * p, 0, TAU); ctx.stroke();
-    ctx.globalAlpha = 1;
+    ctx.beginPath(); ctx.arc(ring.x, ring.y, rad, 0, TAU); ctx.stroke();
   }
+  ctx.globalAlpha = 1;
 
   // enemies
-  for (const e of S.enemies.values()) drawEnemy(e);
+  if (!DBG.skip.enemies) for (const e of S.enemies.values()) drawEnemy(e);
 
   // boss
-  if (S.boss && S.bossR) drawVerity(S.boss, S.bossR);
+  if (S.boss && S.bossR && !DBG.skip.boss) drawVerity(S.boss, S.bossR);
 
   // players
-  for (const e of S.ents.values()) if (!e.out) drawAgent(e);
+  if (!DBG.skip.players) for (const e of S.ents.values()) if (!e.out) drawAgent(e);
 
   // bullets
-  if (S.snap) for (const [x, y, team, r, kind] of S.snap.bs) drawBullet(x, y, team, r, kind);
+  if (S.snap && !DBG.skip.bullets) for (const [x, y, team, r, kind] of S.snap.bs) drawBullet(x, y, team, r, kind);
 
   // walls on top so blocks properly occlude what stands behind them
-  drawWalls(A);
+  ctx.restore();
+  if (scaledWall && !DBG.skip.walls) ctx.drawImage(scaledWall, Math.round(ox + shx), Math.round(oy + shy));
+  ctx.save();
+  ctx.translate(ox + shx, oy + shy);
+  ctx.scale(z, z);
+  drawLampFixtures(ctx, A, biome());
   drawDoors(A);
 
   // particles + numbers
-  for (const p of S.particles) {
+  if (!DBG.skip.particles) for (const p of S.particles) {
     ctx.globalAlpha = clamp(p.life / p.max, 0, 1);
     ctx.fillStyle = p.color;
     ctx.beginPath(); ctx.arc(p.x, p.y, p.r, 0, TAU); ctx.fill();
   }
   ctx.globalAlpha = 1;
   ctx.textAlign = 'center';
-  for (const f of S.floaters) {
+  if (!DBG.skip.floaters) for (const f of S.floaters) {
     ctx.globalAlpha = clamp(f.life / 0.75, 0, 1);
     ctx.font = `700 ${f.big ? 20 : 15}px "JetBrains Mono", monospace`;
     ctx.lineWidth = 3; ctx.strokeStyle = 'rgba(0,0,0,.75)';
@@ -998,18 +1047,55 @@ function draw() {
   ctx.globalAlpha = 1;
 
   ctx.restore();
-  vignette();
+  if (!DBG.skip.vignette) vignette();
 }
 
 // ---------------------------------------------------------------- walls
-function drawWalls(A) {
-  if (useAtlas()) return drawWallsTiled(A);
-  return drawWallsProcedural(A);
+// Walls never change inside a room, so bake them once instead of re-tiling a
+// few hundred drawImage calls every frame.
+let wallLayer = null;
+function buildWallLayer() {
+  const A = S.arena;
+  if (!A) { wallLayer = null; return; }
+  const c = document.createElement('canvas');
+  c.width = A.w; c.height = A.h + 96;      // room for the skirt below the bottom wall
+  const g = c.getContext('2d');
+  g.imageSmoothingEnabled = false;
+  if (useAtlas()) drawWallsTiled(g, A); else drawWallsProcedural(g, A);
+  wallLayer = c;
+}
+
+let scaledFloor = null, scaledWall = null, scaledKey = '';
+function invalidateScaled() { scaledKey = ''; }
+
+function ensureScaledLayers(A, z) {
+  const key = `${A.w}x${A.h}@${z.toFixed(4)}`;
+  if (key === scaledKey && scaledFloor && scaledWall) return;
+  scaledKey = key;
+  const w = Math.max(1, Math.ceil(A.w * z));
+  const hf = Math.max(1, Math.ceil(A.h * z));
+  const hw = Math.max(1, Math.ceil((A.h + 96) * z));
+
+  scaledFloor = document.createElement('canvas');
+  scaledFloor.width = w; scaledFloor.height = hf;
+  if (floorLayer) {
+    const g = scaledFloor.getContext('2d');
+    g.imageSmoothingQuality = 'high';
+    g.drawImage(floorLayer, 0, 0, w, hf);
+  }
+
+  scaledWall = document.createElement('canvas');
+  scaledWall.width = w; scaledWall.height = hw;
+  if (wallLayer) {
+    const g = scaledWall.getContext('2d');
+    g.imageSmoothingQuality = 'high';
+    g.drawImage(wallLayer, 0, 0, w, hw);
+  }
 }
 
 // Tiled walls: brick face across the block, a capped lip along the top, and a
 // 32px skirt below so blocks read as solid volumes you stand behind.
-function drawWallsTiled(A) {
+function drawWallsTiled(ctx, A) {
   const G = 32;
   ctx.imageSmoothingEnabled = false;
 
@@ -1069,10 +1155,9 @@ function drawWallsTiled(A) {
     Atlas.draw(ctx, 'column', cx, cy, 2);
   }
 
-  drawLampFixtures(A, biome());
 }
 
-function drawWallsProcedural(A) {
+function drawWallsProcedural(ctx, A) {
   const B = biome();
 
   // cast shadows first so they never land on top of a neighbouring block
@@ -1148,11 +1233,9 @@ function drawWallsProcedural(A) {
     ctx.strokeStyle = 'rgba(0,0,0,.6)'; ctx.lineWidth = 1;
     ctx.strokeRect(w.x + .5, w.y + .5, w.w - 1, w.h - 1);
   }
-
-  drawLampFixtures(A, B);
 }
 
-function drawLampFixtures(A, B) {
+function drawLampFixtures(ctx, A, B) {
   for (const L of A.lamps) {
     const flick = .82 + .18 * Math.sin(S.t * 7 + L.x * .3);
     ctx.save();
@@ -1169,25 +1252,25 @@ function drawLampFixtures(A, B) {
   }
 }
 
-function drawLampCones(A) {
-  const B = biome();
-  ctx.save();
-  ctx.globalCompositeOperation = 'lighter';
+// The cones are static, so they are painted straight into the floor bake.
+// A full-surface additive blit every frame cost more than it was worth.
+function paintLampCones(g, A, B) {
+  g.save();
+  g.globalCompositeOperation = 'lighter';
   for (const L of A.lamps) {
-    const flick = .8 + .2 * Math.sin(S.t * 6.5 + L.x * .27);
     const len = 300 * L.s, top = 15, bot = 130 * L.s;
-    const c = B.lamp;
-    const g = ctx.createLinearGradient(L.x, L.y, L.x, L.y + len * L.dir);
-    g.addColorStop(0, `rgba(${c[0]},${c[1]},${c[2]},${.075 * flick})`);
-    g.addColorStop(.45, `rgba(${c[0]},${c[1]},${c[2]},${.022 * flick})`);
-    g.addColorStop(1, `rgba(${c[0]},${c[1]},${c[2]},0)`);
-    ctx.fillStyle = g;
-    ctx.beginPath();
-    ctx.moveTo(L.x - top, L.y); ctx.lineTo(L.x + top, L.y);
-    ctx.lineTo(L.x + bot, L.y + len * L.dir); ctx.lineTo(L.x - bot, L.y + len * L.dir);
-    ctx.closePath(); ctx.fill();
+    const col = B.lamp;
+    const grad = g.createLinearGradient(L.x, L.y, L.x, L.y + len * L.dir);
+    grad.addColorStop(0, `rgba(${col[0]},${col[1]},${col[2]},.085)`);
+    grad.addColorStop(.45, `rgba(${col[0]},${col[1]},${col[2]},.026)`);
+    grad.addColorStop(1, `rgba(${col[0]},${col[1]},${col[2]},0)`);
+    g.fillStyle = grad;
+    g.beginPath();
+    g.moveTo(L.x - top, L.y); g.lineTo(L.x + top, L.y);
+    g.lineTo(L.x + bot, L.y + len * L.dir); g.lineTo(L.x - bot, L.y + len * L.dir);
+    g.closePath(); g.fill();
   }
-  ctx.restore();
+  g.restore();
 }
 
 // ----------------------------------------------------------------- doors
@@ -1286,17 +1369,45 @@ function drawDoors(A) {
 }
 
 function drawMotes() {
-  const B = biome();
-  ctx.fillStyle = B.mote;
-  for (const m of motes) {
-    ctx.globalAlpha = .10 + .16 * (0.5 + 0.5 * Math.sin(S.t * 1.6 + m.ph));
-    ctx.beginPath(); ctx.arc(m.x, m.y, m.r, 0, TAU); ctx.fill();
+  if (!motes.length) return;
+  ctx.fillStyle = biome().mote;
+  for (let b = 0; b < 3; b++) {
+    ctx.globalAlpha = .10 + b * .07;
+    ctx.beginPath();
+    for (let i = 0; i < motes.length; i++) {
+      const m = motes[i];
+      const lvl = ((Math.sin(S.t * 1.6 + m.ph) + 1) * 1.49) | 0;
+      if (lvl !== b) continue;
+      ctx.moveTo(m.x + m.r, m.y);
+      ctx.arc(m.x, m.y, m.r, 0, TAU);
+    }
+    ctx.fill();
   }
   ctx.globalAlpha = 1;
 }
 
-function drawZone(x, y, r, kind, t) {
+function drawZone(z) {
+  const x = z[0], y = z[1], r = z[2], kind = z[3], t = z[4];
   ctx.save();
+  if (kind === 'beam') {
+    // SIGHT's ultimate: a lance that sweeps outward from where it was cast
+    const ang = z[5], len = z[6];
+    const a = clamp(t / 0.85, 0, 1);
+    ctx.translate(x, y);
+    ctx.rotate(ang);
+    const g = ctx.createLinearGradient(0, 0, len, 0);
+    g.addColorStop(0, `rgba(139,123,240,0)`);
+    g.addColorStop(.25, `rgba(139,123,240,${.35 * a})`);
+    g.addColorStop(1, `rgba(190,180,255,${.65 * a})`);
+    ctx.fillStyle = g;
+    ctx.fillRect(0, -r, len, r * 2);
+    ctx.fillStyle = `rgba(240,238,255,${.85 * a})`;
+    ctx.fillRect(0, -3, len, 6);
+    ctx.fillStyle = `rgba(255,255,255,${a})`;
+    ctx.beginPath(); ctx.arc(len, 0, r * .55, 0, TAU); ctx.fill();
+    ctx.restore();
+    return;
+  }
   if (kind === 'fire') {
     const g = ctx.createRadialGradient(x, y, 2, x, y, r);
     const f = 0.5 + 0.5 * Math.sin(S.t * 9 + x * 0.05);
@@ -1306,11 +1417,11 @@ function drawZone(x, y, r, kind, t) {
   } else if (kind === 'heal') {
     ctx.strokeStyle = `rgba(63,214,168,${clamp(t, 0, 1) * .7})`;
     ctx.lineWidth = 4;
-    ctx.beginPath(); ctx.arc(x, y, r * (1.1 - t), 0, TAU); ctx.stroke();
+    ctx.beginPath(); ctx.arc(x, y, Math.max(1, r * clamp(1.1 - t, 0.05, 1.1)), 0, TAU); ctx.stroke();
   } else if (kind === 'recon') {
     ctx.strokeStyle = `rgba(139,123,240,${clamp(t, 0, 1) * .8})`;
     ctx.lineWidth = 3;
-    ctx.beginPath(); ctx.arc(x, y, r * (1.1 - t), 0, TAU); ctx.stroke();
+    ctx.beginPath(); ctx.arc(x, y, Math.max(1, r * clamp(1.1 - t, 0.05, 1.1)), 0, TAU); ctx.stroke();
   } else if (kind === 'fury') {
     ctx.fillStyle = `rgba(139,123,240,${clamp(t * 1.6, 0, .7)})`;
     ctx.beginPath(); ctx.arc(x, y, r, 0, TAU); ctx.fill();
@@ -1320,7 +1431,7 @@ function drawZone(x, y, r, kind, t) {
     ctx.strokeStyle = 'rgba(255,217,59,.85)'; ctx.lineWidth = 3;
     ctx.beginPath(); ctx.arc(x, y, r, 0, TAU); ctx.stroke();
     ctx.fillStyle = `rgba(255,217,59,${.12 + p * .3})`;
-    ctx.beginPath(); ctx.arc(x, y, r * p, 0, TAU); ctx.fill();
+    ctx.beginPath(); ctx.arc(x, y, Math.max(0.5, r * p), 0, TAU); ctx.fill();
   }
   ctx.restore();
 }
@@ -1402,16 +1513,32 @@ function drawShopItem(s) {
   ctx.restore();
 }
 
-function drawBullet(x, y, team, r, kind) {
-  ctx.save();
+// Bullets used to build a radial gradient per bullet per frame — with a few
+// hundred on screen that alone was most of the frame budget. Bake one sprite
+// per (team, kind, radius) and blit it instead.
+const bulletCache = new Map();
+function bulletSprite(team, r, kind) {
+  const key = team + '|' + kind + '|' + r;
+  let c = bulletCache.get(key);
+  if (c) return c;
   const col = team === 0 ? (kind === 3 ? '#a7d4ff' : '#ffe6a8') : (kind === 2 ? '#ffd93b' : '#ff8a7a');
-  const g = ctx.createRadialGradient(x, y, 0, x, y, r * 3.2);
-  g.addColorStop(0, col); g.addColorStop(.35, col + 'cc'); g.addColorStop(1, col + '00');
-  ctx.fillStyle = g;
-  ctx.beginPath(); ctx.arc(x, y, r * 3.2, 0, TAU); ctx.fill();
-  ctx.fillStyle = '#fff';
-  ctx.beginPath(); ctx.arc(x, y, r * 0.62, 0, TAU); ctx.fill();
-  ctx.restore();
+  const R = Math.max(2, r) * 2.5;
+  const size = Math.ceil(R * 2);
+  c = document.createElement('canvas');
+  c.width = c.height = size;
+  const g = c.getContext('2d');
+  const grad = g.createRadialGradient(R, R, 0, R, R, R);
+  grad.addColorStop(0, col); grad.addColorStop(.35, col + 'cc'); grad.addColorStop(1, col + '00');
+  g.fillStyle = grad;
+  g.beginPath(); g.arc(R, R, R, 0, TAU); g.fill();
+  g.fillStyle = '#fff';
+  g.beginPath(); g.arc(R, R, Math.max(1, r * 0.62), 0, TAU); g.fill();
+  bulletCache.set(key, c);
+  return c;
+}
+function drawBullet(x, y, team, r, kind) {
+  const c = bulletSprite(team, r, kind);
+  ctx.drawImage(c, x - c.width / 2, y - c.height / 2);
 }
 
 // ------------------------------------------------------------- enemy art
@@ -1431,7 +1558,7 @@ function drawEnemy(e) {
     const p = 1 - e.spawn / 0.55;
     ctx.globalAlpha = p;
     ctx.strokeStyle = art.c; ctx.lineWidth = 2;
-    ctx.beginPath(); ctx.arc(0, 0, R + 26 * (1 - p), 0, TAU); ctx.stroke();
+    ctx.beginPath(); ctx.arc(0, 0, Math.max(1, R + 26 * (1 - p)), 0, TAU); ctx.stroke();
   }
 
   ctx.fillStyle = 'rgba(0,0,0,.42)';
@@ -1449,9 +1576,15 @@ function drawEnemy(e) {
   if (useAtlas() && spec) {
     ctx.imageSmoothingEnabled = false;
     const name = Atlas.frame(spec.set, e.moving, S.t + e.eid * 0.13, spec.anim);
-    if (flash) ctx.filter = 'brightness(3) saturate(0)';
     const drew = Atlas.drawSprite(ctx, name, 0, 0, spec.h, e.flip, spec.foot);
-    ctx.filter = 'none';
+    if (drew && flash) {
+      // ctx.filter is very slow; additive re-draw gives the same hit pop
+      ctx.save();
+      ctx.globalCompositeOperation = 'lighter';
+      ctx.globalAlpha = Math.min(1, e.flash) * 0.8;
+      Atlas.drawSprite(ctx, name, 0, 0, spec.h, e.flip, spec.foot);
+      ctx.restore();
+    }
     if (drew) {
       if (e.hp < e.mhp) {
         const bw = R * 2.1;
@@ -1796,15 +1929,16 @@ function drawAgent(e) {
   ctx.restore();
 }
 
+let vignetteGrad = null, vignetteKey = '';
 function vignette() {
-  // biome colour wash, then a softer vignette than before so the art shows
-  ctx.fillStyle = biome().tint;
-  ctx.fillRect(0, 0, VW, VH);
-
-  const v = ctx.createRadialGradient(VW / 2, VH / 2, Math.min(VW, VH) * .45, VW / 2, VH / 2, Math.max(VW, VH) * .85);
-  v.addColorStop(0, 'rgba(0,0,0,0)');
-  v.addColorStop(1, 'rgba(0,0,0,.5)');
-  ctx.fillStyle = v; ctx.fillRect(0, 0, VW, VH);
+  const key = VW + 'x' + VH;
+  if (key !== vignetteKey) {
+    vignetteGrad = ctx.createRadialGradient(VW / 2, VH / 2, Math.min(VW, VH) * .45, VW / 2, VH / 2, Math.max(VW, VH) * .85);
+    vignetteGrad.addColorStop(0, 'rgba(0,0,0,0)');
+    vignetteGrad.addColorStop(1, 'rgba(0,0,0,.5)');
+    vignetteKey = key;
+  }
+  ctx.fillStyle = vignetteGrad; ctx.fillRect(0, 0, VW, VH);
 
   const my = S.snap && S.snap.ps.find(p => p.id === S.id);
   if (my && !my.dn && my.hp / my.mhp < 0.35) {

@@ -28,7 +28,7 @@ const CFG = {
   PORTAL_COUNTDOWN: 3,
   MAX_PLAYERS: 4,
   MAX_PFP_CHARS: 90000,
-  MAX_BULLETS: 420,
+  MAX_BULLETS: 260,
   ULT_PER_KILL: 1,
   CONTACT_CD: 0.7,
 };
@@ -234,7 +234,7 @@ function makeRoom(code) {
     boss: null, nextEid: 1, nextBid: 1, nextPid: 1,
     spawnQueue: [], waveT: 0, wave: 0, waves: 0,
     countdown: 0, chosenPortal: null,
-    banner: null, bannerT: 0,
+    banner: null, bannerT: 0, evq: [],
     stats: { kills: 0, rooms: 0, credits: 0, start: 0 },
     loop: null, lastTick: 0, snapAcc: 0,
     createdAt: Date.now(),
@@ -258,7 +258,7 @@ function makePlayer(id, name) {
     downed: false, downT: 0, reviveT: 0, out: false,
     invuln: 0, dashT: 0, dashDX: 0, dashDY: 0,
     abCd: 0, ultCharge: 0, ultT: 0, ultKind: null, rebirth: null,
-    credits: 0, kills: 0, protocols: {}, choices: null,
+    credits: 0, kills: 0, protocols: {}, choices: null, evq: [],
     mods: baseMods(),
     contactCd: 0, flash: 0,
     input: { up: 0, down: 0, left: 0, right: 0, fire: 0, use: 0, ang: 0 },
@@ -280,7 +280,25 @@ function applyAgent(p) {
 // --------------------------------------------------------------- messaging
 function send(ws, o) { if (ws && ws.readyState === 1) { try { ws.send(JSON.stringify(o)); } catch (e) {} } }
 function broadcast(room, o) { for (const p of room.players.values()) send(p.ws, o); }
-function ev(room, kind, data) { broadcast(room, Object.assign({ t: 'ev', kind }, data)); }
+function sendRaw(ws, s) { if (ws && ws.readyState === 1) { try { ws.send(s); } catch (e) {} } }
+
+// Events ride along inside the next snapshot instead of each one becoming its
+// own websocket frame. Per-event frames were most of the traffic and the lag.
+const EV_CAP = 48;
+const EV_NOISY = { shot: 1, dmg: 1 };
+function ev(room, kind, data) {
+  // cosmetic events are dropped first so a busy frame cannot push a kill or a
+  // banner out of the queue
+  if (EV_NOISY[kind] && room.evq.length > EV_CAP * 0.6) return;
+  const o = data ? Object.assign({ kind }, data) : { kind };
+  room.evq.push(o);
+  if (room.evq.length > EV_CAP) room.evq.shift();
+}
+function evTo(p, kind, data) {
+  const o = data ? Object.assign({ kind }, data) : { kind };
+  p.evq.push(o);
+  if (p.evq.length > 16) p.evq.shift();
+}
 function banner(room, text, sub, tone) {
   room.banner = { text, sub: sub || '', tone: tone || 'gold' };
   room.bannerT = 2.6;
@@ -328,6 +346,9 @@ function nextRoom(room) {
   room.enemies = []; room.bullets = []; room.zones = []; room.pickups = []; room.portals = []; room.shop = [];
   room.boss = null;
   room.countdown = 0; room.chosenPortal = null;
+  room.evq.length = 0;                       // no stale effects in the new room
+  room.tickErrors = 0;
+  for (const p of room.players.values()) p.evq.length = 0;
 
   for (const p of room.players.values()) {
     if (p.out) continue;
@@ -366,6 +387,9 @@ function nextRoom(room) {
 function endRun(room, won) {
   room.state = won ? 'win' : 'over';
   if (room.loop) { clearInterval(room.loop); room.loop = null; }
+  // no more snapshots will carry them, so flush the queue on its own
+  if (room.evq.length) { broadcast(room, { t: 'evb', ev: room.evq.slice() }); room.evq.length = 0; }
+  for (const p of room.players.values()) p.evq.length = 0;
   const secs = Math.round((Date.now() - room.stats.start) / 1000);
   broadcast(room, {
     t: 'runover', won,
@@ -590,7 +614,7 @@ function updateBoss(room, dt) {
         const t = pick(targets);
         const x = clamp(t.x + rnd(-140, 140), 60, a.w - 60);
         const y = clamp(t.y + rnd(-140, 140), 60, a.h - 60);
-        room.zones.push({ x, y, r: 78, kind: 'mark', t: 1.15, dmg: 22, team: 1 });
+        addZone(room, { x, y, r: 78, kind: 'mark', t: 1.15, dmg: 22, team: 1 });
       }
       if (b.stateT <= 0) { b.state = 'idle'; b.stateT = 0.9 * fast; }
       break;
@@ -648,7 +672,7 @@ function updateBullets(room, dt) {
 
     let hitWall = false;
     for (const w of a.walls) if (circleHitsRect(b.x, b.y, b.r, w)) { hitWall = true; break; }
-    if (hitWall) { ev(room, 'spark', { x: Math.round(b.x), y: Math.round(b.y), k: b.team }); room.bullets.splice(i, 1); continue; }
+    if (hitWall) { room.bullets.splice(i, 1); continue; }
 
     if (b.team === 0) {
       // player bullet -> enemies and boss
@@ -695,7 +719,8 @@ function hitEnemy(room, e, b) {
   dmg = Math.round(dmg);
   e.hp -= dmg;
   e.flash = 1;
-  ev(room, 'dmg', { x: Math.round(e.x), y: Math.round(e.y - e.r), v: dmg, c: crit ? 1 : 0 });
+  e.dmgAcc = (e.dmgAcc || 0) + dmg;
+  if (crit) e.critAcc = 1;
   if (e.hp <= 0) killEnemy(room, e, shooter);
 }
 
@@ -712,8 +737,13 @@ function hitBoss(room, b) {
   dmg = Math.round(dmg);
   bs.hp -= dmg;
   bs.flash = 1;
-  ev(room, 'dmg', { x: Math.round(bs.x + rnd(-30, 30)), y: Math.round(bs.y - bs.r), v: dmg, c: crit ? 1 : 0 });
+  bs.dmgAcc = (bs.dmgAcc || 0) + dmg;
+  if (crit) bs.critAcc = 1;
   if (bs.hp <= 0) {
+    if (bs.dmgAcc) {
+      ev(room, 'dmg', { x: Math.round(bs.x), y: Math.round(bs.y - bs.r), v: Math.round(bs.dmgAcc), c: bs.critAcc ? 1 : 0 });
+      bs.dmgAcc = 0;
+    }
     room.boss = null;
     ev(room, 'bossdead', { x: Math.round(bs.x), y: Math.round(bs.y) });
     banner(room, 'VERITY DOWN', 'it stopped smiling', 'jade');
@@ -734,6 +764,11 @@ function killEnemy(room, e, killer) {
     killer.kills++;
     killer.credits += Math.round(worth * killer.mods.greed);
     killer.ultCharge = Math.min(ultMax(killer), killer.ultCharge + CFG.ULT_PER_KILL * killer.mods.ult);
+  }
+  // flush the damage that killed it so the number still shows
+  if (e.dmgAcc) {
+    ev(room, 'dmg', { x: Math.round(e.x), y: Math.round(e.y - e.r), v: Math.round(e.dmgAcc), c: e.critAcc ? 1 : 0 });
+    e.dmgAcc = 0; e.critAcc = 0;
   }
   ev(room, 'die', { x: Math.round(e.x), y: Math.round(e.y), c: d ? d.color : '#e6b450' });
   if (Math.random() < 0.14) {
@@ -804,7 +839,6 @@ function updateEnemies(room, dt) {
             dmg: bl.dmg, team: 1, r: bl.r, kind: e.type === 'grin' ? 2 : 1, life: 4,
           });
         }
-        ev(room, 'eshot', { x: Math.round(e.x), y: Math.round(e.y) });
       }
     }
   }
@@ -1033,18 +1067,18 @@ function useAbility(room, p) {
         if (o.out || o.downed) continue;
         if (d2(o.x, o.y, p.x, p.y) < 240 * 240) healPlayer(o, 42);
       }
-      room.zones.push({ x: p.x, y: p.y, r: 240, kind: 'heal', t: 0.7 });
+      addZone(room, { x: p.x, y: p.y, r: 240, kind: 'heal', t: 0.7 });
       break;
     }
     case 'sova': {
       for (const e of room.enemies) e.markT = 6;
-      room.zones.push({ x: p.x, y: p.y, r: 520, kind: 'recon', t: 0.6 });
+      addZone(room, { x: p.x, y: p.y, r: 520, kind: 'recon', t: 0.6 });
       break;
     }
     case 'phoenix': {
       const ang = p.ang;
       for (let i = -2; i <= 2; i++) {
-        room.zones.push({
+        addZone(room, {
           x: p.x + Math.cos(ang) * 110 - Math.sin(ang) * i * 52,
           y: p.y + Math.sin(ang) * 110 + Math.cos(ang) * i * 52,
           r: 46, kind: 'fire', t: 6, dmg: 26, owner: p.id, tick: 0,
@@ -1075,15 +1109,15 @@ function useUlt(room, p) {
       break;
     }
     case 'sova': {
+      // Three beams that sweep outward over time. This used to be 78 setTimeout
+      // calls each pushing a zone — they piled up, leaked across rooms and tanked
+      // the frame rate. It is three entities now, advanced by the tick.
       for (let k = 0; k < 3; k++) {
-        const ang = p.ang + (k - 1) * 0.42;
-        for (let s = 1; s <= 26; s++) {
-          setTimeout(() => {
-            if (!room.arena) return;
-            const x = p.x + Math.cos(ang) * s * 34, y = p.y + Math.sin(ang) * s * 34;
-            room.zones.push({ x, y, r: 46, kind: 'fury', t: 0.5, dmg: 34, owner: p.id, tick: 0, once: true });
-          }, s * 22 + k * 90);
-        }
+        addZone(room, {
+          kind: 'beam', x: p.x, y: p.y, ang: p.ang + (k - 1) * 0.42,
+          len: 900, prog: 0, dur: 0.55, t: 0.85, r: 34,
+          dmg: 46, owner: p.id, hit: [],
+        });
       }
       break;
     }
@@ -1093,16 +1127,52 @@ function useUlt(room, p) {
   banner(room, A.ult.name.toUpperCase(), p.name, 'violet');
 }
 
+// Hard cap so no ability can flood the room with effects.
+const ZONE_CAP = 64;
+function addZone(room, z) {
+  if (room.zones.length >= ZONE_CAP) room.zones.shift();
+  room.zones.push(z);
+}
+
 function updateZones(room, dt) {
   for (let i = room.zones.length - 1; i >= 0; i--) {
     const z = room.zones[i];
     z.t -= dt;
-    if (z.kind === 'fire' || z.kind === 'fury') {
+
+    if (z.kind === 'beam') {
+      const from = z.prog * z.len;
+      z.prog = Math.min(1, z.prog + dt / z.dur);
+      const to = z.prog * z.len;
+      if (to > from) {
+        // damage anything the leading edge crossed this frame, once each
+        const cs = Math.cos(z.ang), sn = Math.sin(z.ang);
+        const list = room.enemies.slice();        // killEnemy mutates the live array
+        for (const e of list) {
+          if (e.hp <= 0 || e.spawnT > 0 || z.hit.includes(e.eid)) continue;
+          const proj = (e.x - z.x) * cs + (e.y - z.y) * sn;
+          if (proj < from - 40 || proj > to + 20) continue;
+          const perp = Math.abs(-(e.x - z.x) * sn + (e.y - z.y) * cs);
+          if (perp > z.r + e.r) continue;
+          z.hit.push(e.eid);
+          hitEnemy(room, e, { dmg: z.dmg, owner: z.owner });
+        }
+        const b = room.boss;
+        if (b && b.invuln <= 0 && !z.hitBoss) {
+          const proj = (b.x - z.x) * cs + (b.y - z.y) * sn;
+          const perp = Math.abs(-(b.x - z.x) * sn + (b.y - z.y) * cs);
+          if (proj >= from - 40 && proj <= to + 20 && perp < z.r + b.r) {
+            z.hitBoss = 1;
+            hitBoss(room, { dmg: z.dmg, owner: z.owner });
+          }
+        }
+      }
+    } else if (z.kind === 'fire' || z.kind === 'fury') {
       z.tick -= dt;
       if (z.tick <= 0) {
         z.tick = z.once ? 999 : 0.5;
-        for (const e of room.enemies) {
-          if (e.spawnT > 0) continue;
+        const list = room.enemies.slice();        // killEnemy mutates the live array
+        for (const e of list) {
+          if (e.hp <= 0 || e.spawnT > 0) continue;
           if (d2(e.x, e.y, z.x, z.y) < (z.r + e.r) ** 2) {
             hitEnemy(room, e, { dmg: z.dmg, owner: z.owner });
           }
@@ -1220,7 +1290,7 @@ function tryBuy(room, p) {
   for (const s of room.shop) {
     if (s.sold) continue;
     if (d2(p.x, p.y, s.x, s.y) > 64 * 64) continue;
-    if (p.credits < s.cost) { send(p.ws, { t: 'ev', kind: 'nope', m: 'Not enough credits' }); return; }
+    if (p.credits < s.cost) { evTo(p, 'nope', { m: 'Not enough credits' }); return; }
     p.credits -= s.cost;
     s.sold = true;
     if (s.kind === 'weapon') { p.weapon = s.wep; p.ammo = magSize(p); p.reloadT = 0; }
@@ -1264,7 +1334,22 @@ function updatePortals(room, dt) {
 }
 
 // ------------------------------------------------------------------ tick
+// One bad frame must never take the whole server down with it — an exception
+// inside setInterval is an unhandled throw, which would kill every lobby.
 function tick(room) {
+  try {
+    tickInner(room);
+  } catch (err) {
+    console.error(`[tick] room ${room.code} frame failed:`, err && err.stack || err);
+    room.tickErrors = (room.tickErrors || 0) + 1;
+    if (room.tickErrors > 60) {
+      console.error(`[tick] room ${room.code} is wedged, ending the run`);
+      try { endRun(room, false); } catch (e) { /* nothing left to do */ }
+    }
+  }
+}
+
+function tickInner(room) {
   const now = Date.now();
   let dt = (now - room.lastTick) / 1000;
   room.lastTick = now;
@@ -1312,7 +1397,23 @@ function snapshot(room) {
     +Math.max(0, e.spawnT).toFixed(2),
   ]);
   const bs = room.bullets.map(b => [Math.round(b.x), Math.round(b.y), b.team, b.r, b.kind || 0]);
-  const zn = room.zones.map(z => [Math.round(z.x), Math.round(z.y), Math.round(z.r), z.kind, +z.t.toFixed(2)]);
+  const zn = room.zones.map(z => (z.kind === 'beam'
+    ? [Math.round(z.x), Math.round(z.y), Math.round(z.r), 'beam', +z.t.toFixed(2), +z.ang.toFixed(2), Math.round(z.prog * z.len)]
+    : [Math.round(z.x), Math.round(z.y), Math.round(z.r), z.kind, +z.t.toFixed(2)]));
+
+  // roll up the damage each target took since the last snapshot into one number
+  for (const e of room.enemies) {
+    if (!e.dmgAcc) continue;
+    ev(room, 'dmg', { x: Math.round(e.x), y: Math.round(e.y - e.r), v: Math.round(e.dmgAcc), c: e.critAcc ? 1 : 0 });
+    e.dmgAcc = 0; e.critAcc = 0;
+  }
+  if (room.boss && room.boss.dmgAcc) {
+    ev(room, 'dmg', {
+      x: Math.round(room.boss.x + rnd(-30, 30)), y: Math.round(room.boss.y - room.boss.r),
+      v: Math.round(room.boss.dmgAcc), c: room.boss.critAcc ? 1 : 0,
+    });
+    room.boss.dmgAcc = 0; room.boss.critAcc = 0;
+  }
   const pk = room.pickups.map(k => [k.pid, k.type, Math.round(k.x), Math.round(k.y), k.wep || 0]);
   const boss = room.boss ? {
     x: Math.round(room.boss.x), y: Math.round(room.boss.y),
@@ -1323,24 +1424,42 @@ function snapshot(room) {
     name: room.boss.name,
   } : null;
 
+  // Everything except `me` is identical for every player, so serialise it once
+  // and splice each player's slice onto the end. With four players that is one
+  // big JSON.stringify per tick instead of four.
+  const shared = {
+    t: 's', ph: room.phase, idx: room.index, tot: room.layout.length,
+    ps, es, bs, zn, pk, boss,
+    po: room.portals.map(x => [Math.round(x.x), Math.round(x.y), x.kind]),
+    cd: room.countdown > 0 ? +room.countdown.toFixed(1) : 0,
+    sh: room.shop.map(s => [s.i, Math.round(s.x), Math.round(s.y), s.kind, s.name, s.cost, s.sold ? 1 : 0, s.blurb]),
+    wv: [room.wave, room.waves],
+    ev: room.evq,
+  };
+  let head;
+  try {
+    head = JSON.stringify(shared);
+  } catch (e) {
+    console.error('[snapshot] could not serialise room state:', e);
+    room.evq.length = 0;
+    return;
+  }
+  head = head.slice(0, -1);   // drop the closing brace, we append `me` below
+
   for (const p of room.players.values()) {
     if (!p.ws || p.ws.readyState !== 1) continue;
-    send(p.ws, {
-      t: 's', ph: room.phase, idx: room.index, tot: room.layout.length,
-      ps, es, bs, zn, pk, boss,
-      po: room.portals.map(x => [Math.round(x.x), Math.round(x.y), x.kind]),
-      cd: room.countdown > 0 ? +room.countdown.toFixed(1) : 0,
-      sh: room.shop.map(s => [s.i, Math.round(s.x), Math.round(s.y), s.kind, s.name, s.cost, s.sold ? 1 : 0, s.blurb]),
-      wv: [room.wave, room.waves],
-      me: {
-        cr: p.credits, ammo: p.ammo, mag: magSize(p), rl: +Math.max(0, p.reloadT).toFixed(2),
-        ab: +p.abCd.toFixed(1), abm: (AGENTS[p.agentId] || AGENTS.jett).ability.cd * p.mods.cd,
-        uc: +p.ultCharge.toFixed(1), um: ultMax(p),
-        ch: p.choices, kills: p.kills,
-        pr: Object.entries(p.protocols).map(([id, n]) => [id, n]),
-      },
-    });
+    const me = {
+      cr: p.credits, ammo: p.ammo, mag: magSize(p), rl: +Math.max(0, p.reloadT).toFixed(2),
+      ab: +p.abCd.toFixed(1), abm: (AGENTS[p.agentId] || AGENTS.jett).ability.cd * p.mods.cd,
+      uc: +p.ultCharge.toFixed(1), um: ultMax(p),
+      ch: p.choices, kills: p.kills,
+      pr: Object.entries(p.protocols).map(([id, n]) => [id, n]),
+      ev: p.evq.length ? p.evq : 0,
+    };
+    sendRaw(p.ws, head + ',"me":' + JSON.stringify(me) + '}');
+    if (p.evq.length) p.evq.length = 0;
   }
+  room.evq.length = 0;
 }
 
 // ------------------------------------------------------------ networking

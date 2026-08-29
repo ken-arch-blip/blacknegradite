@@ -100,15 +100,36 @@ Two browser windows: one creates a squad, the other joins with the four-characte
 
 ## Tests
 
-Both suites boot the server themselves:
+All suites boot the server themselves:
 
 ```bash
-node run-tests.js    # rules over raw websockets: agent stats, firing, reloads,
-                     # abilities, room clearing, doors, protocols, all three
-                     # VERITY phases, the shop, credits
-node run-visual.js   # two headless browsers through the whole flow, writes
-                     # shot-*.png screenshots of the lobby, a fight, and VERITY
+node run-tests.js           # rules over raw websockets: agent stats, firing,
+                            # reloads, abilities, room clearing, doors,
+                            # protocols, all three VERITY phases, shop, credits
+node run-visual.js          # two headless browsers through the whole flow,
+                            # writes shot-*.png of the lobby, a fight, VERITY
+node run-stress.js          # four clients spamming abilities and fire; asserts
+                            # the server survives and measures bandwidth
+node run-browser-stress.js  # ability-ring regression, frozen-loop detection,
+                            # and a bullet-flood frame-rate test
+node run-profile.js         # bisects frame cost by disabling each draw stage
 ```
+
+## Performance and stability
+
+An earlier build stuttered badly and could lock up when an ability was used. Both are fixed, and each fix has a test guarding it.
+
+**The lock-up.** Ability rings were drawn with a life of 0.55s but a duration the draw code guessed at 0.5s, so the animation ran past its end, the arc radius went negative, and `ctx.arc` threw. Because `requestAnimationFrame` was re-scheduled at the *end* of the frame, that single throw killed the render loop permanently — the game froze with no way back. Three of the four agents triggered it, on every client that could see the ability, not just the caster's. Rings now carry their own duration and clamp their radius, the frame loop re-schedules *first* and catches exceptions, and `run-browser-stress.js` fires all four ability effects and asserts nothing throws.
+
+**The lag.** Three separate causes:
+
+- Every shot, hit, wall spark and enemy shot was its own websocket frame — about 200 messages a second across four players. Events now ride inside the next snapshot, damage numbers are aggregated per target per snapshot, and cosmetic events are dropped first if a frame gets busy. Bandwidth went from **62 KB/s to 20 KB/s per client**.
+- SIGHT's ultimate was 78 `setTimeout` calls each pushing a damage zone. They piled up past 120 live zones, leaked across room transitions, and hammered both the server and the renderer. It is now three beam entities advanced by the tick, and all zone creation goes through a hard cap.
+- Each bullet built a radial gradient every frame. Bullet sprites are now baked once per (team, kind, radius) and blitted; walls, floors and lamp cones are baked per room and pre-scaled to their on-screen size so nothing arena-sized gets rescaled per frame.
+
+Measured on the profiler: **60 fps with ~80 bullets on screen during VERITY's phase-3 bullet hell**, and disabling any single draw stage changes nothing — the renderer is no longer the bottleneck. Particles, floaters and rings all have hard caps so no effect can snowball.
+
+The server tick is wrapped so one bad frame logs and continues instead of throwing inside `setInterval`, which in Node would take down every lobby on the box.
 
 `run-visual.js` needs `npm i -D playwright` and a Chromium; set `CHROME_PATH` if yours isn't where Playwright expects.
 

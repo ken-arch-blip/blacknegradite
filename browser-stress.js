@@ -1,0 +1,212 @@
+/* Browser stress: two clients, abilities and ultimates spammed for real,
+   watching for page errors, a frozen render loop, and frame time.
+   Run with: node run-browser-stress.js */
+'use strict';
+const { chromium } = require('playwright');
+
+const URL = process.env.URL || 'http://localhost:3000';
+const wait = ms => new Promise(r => setTimeout(r, ms));
+
+let failures = 0;
+const check = (label, cond, extra) => {
+  if (!cond) failures++;
+  console.log(`${cond ? 'PASS ' : 'FAIL '} ${label}${extra !== undefined ? '   ' + JSON.stringify(extra) : ''}`);
+};
+
+(async () => {
+  const browser = await chromium.launch(process.env.CHROME_PATH ? { executablePath: process.env.CHROME_PATH } : {});
+  const errs = [];
+  const mk = async (name, agentIdx) => {
+    const page = await browser.newPage({ viewport: { width: 1360, height: 800 } });
+    page.on('console', m => { if (m.type() === 'error' && !m.text().includes('ERR_TUNNEL') && !m.text().includes('404 (Not Found)')) errs.push(`[${name}] ${m.text()}`); });
+    page.on('pageerror', e => errs.push(`[${name}] PAGEERROR ${e.message}`));
+    await page.goto(URL, { waitUntil: 'domcontentloaded', timeout: 20000 });
+    await page.waitForSelector('#nameInput');
+    await page.fill('#nameInput', name);
+    page._agentIdx = agentIdx;
+    return page;
+  };
+
+  const host = await mk('Vex', 3);
+  const guest = await mk('Kai', 2);
+
+  await host.click('#btnCreate');
+  await host.waitForSelector('#screen-lobby.active');
+  const code = (await host.textContent('#lobbyCode')).trim();
+  await host.waitForSelector('.acard');
+  await host.click('.acard:nth-child(3)');       // SIGHT — the 78-timer ultimate
+  await guest.fill('#codeInput', code);
+  await guest.click('#joinForm button');
+  await guest.waitForSelector('.acard');
+  await guest.click('.acard:nth-child(4)');      // EMBER — fire zones
+  await wait(300);
+  await host.click('#btnStart');
+  await host.waitForSelector('#screen-game.active');
+  await guest.waitForSelector('#screen-game.active');
+  await wait(1000);
+
+  // instrument the render loop so we can tell if it dies
+  for (const p of [host, guest]) {
+    await p.evaluate(() => {
+      window.__frames = 0;
+      window.__worst = 0;
+      let last = performance.now();
+      const tickWatch = () => {
+        const now = performance.now();
+        const dt = now - last; last = now;
+        window.__frames++;
+        if (window.__frames > 30 && dt > window.__worst) window.__worst = dt;
+        requestAnimationFrame(tickWatch);
+      };
+      requestAnimationFrame(tickWatch);
+    });
+  }
+
+  const framesBefore = await host.evaluate(() => window.__frames);
+  const tBefore = await host.evaluate(() => S.t);
+
+  // --- regression: every agent's ability ring, watched from another client.
+  // A ring whose life exceeded its assumed duration produced a negative arc
+  // radius, which threw and killed the render loop for good.
+  await host.evaluate(() => {
+    for (const ag of ['jett', 'sage', 'sova', 'phoenix']) {
+      onEvent({ kind: 'ability', agent: ag, id: 99, x: 420, y: 420, a: 0 });
+    }
+    onEvent({ kind: 'bossslam', x: 420, y: 420 });
+    onEvent({ kind: 'bossdead', x: 420, y: 420 });
+    onEvent({ kind: 'boom', x: 420, y: 420, r: 78 });
+    onEvent({ kind: 'clear' });
+  });
+  await wait(1600);   // let every ring live out its full animation
+  check('all four ability effects render without throwing', errs.length === 0, errs.slice(0, 4));
+
+  // --- hammer the abilities
+  console.log('spamming abilities for 18s...');
+  const spam = async (page) => {
+    for (let i = 0; i < 60; i++) {
+      await page.evaluate(() => {
+        sendMsg({ t: 'ab' });
+        sendMsg({ t: 'tp', ult: 1 });
+        sendMsg({ t: 'ult' });
+        sendMsg({ t: 'rl' });
+      });
+      await wait(300);
+    }
+  };
+  const move = async (page) => {
+    for (let i = 0; i < 36; i++) {
+      await page.mouse.move(300 + Math.random() * 700, 200 + Math.random() * 400);
+      await page.mouse.down();
+      await wait(250);
+      await page.mouse.up();
+      await wait(250);
+    }
+  };
+  await Promise.race([
+    Promise.all([spam(host), spam(guest), move(host), move(guest)]),
+    wait(18000),
+  ]);
+
+  const after = await host.evaluate(() => ({
+    frames: window.__frames, worst: window.__worst, t: S.t,
+    bullets: S.snap ? S.snap.bs.length : -1,
+    zones: S.snap ? S.snap.zn.length : -1,
+    particles: S.particles.length, floaters: S.floaters.length,
+    hasArena: !!S.arena,
+  }));
+  const guestAfter = await guest.evaluate(() => ({ frames: window.__frames, t: S.t }));
+
+  console.log('host after:', after);
+
+  check('render loop is still running', after.t > tBefore + 5, { before: tBefore, after: after.t });
+  check('guest render loop is still running', guestAfter.t > tBefore + 5, guestAfter.t);
+  check('no page errors', errs.length === 0, errs.slice(0, 6));
+  check('worst frame under 120ms', after.worst < 120, Math.round(after.worst));
+  check('particles are bounded', after.particles < 900, after.particles);
+  check('floaters are bounded', after.floaters < 200, after.floaters);
+
+  // measure sustained frame time with a lot on screen
+  const fps = await host.evaluate(async () => {
+    const t0 = performance.now(); const f0 = window.__frames;
+    await new Promise(r => setTimeout(r, 3000));
+    return Math.round((window.__frames - f0) / ((performance.now() - t0) / 1000));
+  });
+  console.log('sustained fps:', fps);
+  check('fps at or above 30', fps >= 30, fps);
+
+  // ---------------------------------------------------- bullet flood test
+  // The reported symptom was "the bullet very lag", so measure that directly:
+  // walk to VERITY, put it in its phase-3 bullet-hell, and hold down an Odin.
+  console.log('\nbullet flood test...');
+  const advance = async () => {
+    const idx = await host.evaluate(() => S.roomIdx);
+    await host.evaluate(() => sendMsg({ t: 'tp', killall: 1 }));
+    await wait(500);
+    const target = await host.evaluate(() => (S.snap.po[0] || null));
+    if (!target) throw new Error('no doors');
+    for (const p of [host, guest]) {
+      await p.evaluate(([x, y]) => sendMsg({ t: 'tp', x, y }), [target[0], target[1]]);
+      await p.evaluate(() => { if (S.me && S.me.ch) sendMsg({ t: 'choose', id: S.me.ch[0].id }); });
+    }
+    for (let i = 0; i < 25; i++) {
+      if ((await host.evaluate(() => S.roomIdx)) !== idx) return;
+      await host.evaluate(([x, y]) => sendMsg({ t: 'tp', x, y }), [target[0], target[1]]);
+      await wait(300);
+    }
+    throw new Error('failed to advance');
+  };
+  let guard = 0;
+  while ((await host.evaluate(() => S.roomIdx)) < 3 && guard++ < 6) await advance();
+  await wait(1200);
+
+  await host.evaluate(() => {
+    sendMsg({ t: 'tp', bosshp: 0.2, hp: 9999 });
+    sendMsg({ t: 'tp', bossstate: 'spiral' });
+  });
+  await guest.evaluate(() => sendMsg({ t: 'tp', hp: 9999 }));
+  await wait(1500);
+
+  // Two pages share one CPU in this sandbox, so the guest is closed before the
+  // frame-rate measurement — otherwise we would be benchmarking the harness.
+  await guest.close();
+  await wait(500);
+  await host.mouse.move(700, 300);
+  await host.mouse.down();
+  const floodStart = Date.now();
+  let peakBullets = 0;
+  while (Date.now() - floodStart < 6000) {
+    await host.evaluate(() => sendMsg({ t: 'tp', bossstate: 'spiral' }));
+    const n = await host.evaluate(() => (S.snap ? S.snap.bs.length : 0));  // eslint-disable-line
+    if (n > peakBullets) peakBullets = n;
+    await wait(400);
+  }
+  const flood = await host.evaluate(async () => {
+    const t0 = performance.now(); const f0 = window.__frames;
+    let peak = 0;
+    for (let i = 0; i < 30; i++) {
+      await new Promise(r => setTimeout(r, 100));
+      const n = S.snap ? S.snap.bs.length : 0;
+      if (n > peak) peak = n;
+    }
+    return {
+      fps: Math.round((window.__frames - f0) / ((performance.now() - t0) / 1000)),
+      peak,
+    };
+  });
+  const floodFps = flood.fps;
+  const floodBullets = flood.peak;
+  peakBullets = Math.max(peakBullets, flood.peak);
+  await host.mouse.up();
+
+  console.log('peak bullets on screen:', peakBullets, '| bullets while measuring:', floodBullets, '| fps under flood:', floodFps);
+  check('bullets actually flooded the room', peakBullets >= 60, peakBullets);
+  check('fps holds up under bullet flood', floodFps >= 25, floodFps);
+  check('still no page errors after the flood', errs.length === 0, errs.slice(0, 6));
+
+  await host.screenshot({ path: 'shot-stress.png' });
+  await browser.close();
+
+  if (errs.length) { console.log('\nERRORS:'); errs.forEach(e => console.log(' ', e)); }
+  console.log(failures ? `\n${failures} CHECK(S) FAILED` : '\nBROWSER STRESS PASSED');
+  process.exit(failures ? 1 : 0);
+})().catch(e => { console.error('FAILED:', e.message); process.exit(1); });
