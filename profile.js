@@ -14,7 +14,10 @@ const wait = ms => new Promise(r => setTimeout(r, ms));
   await page.fill('#nameInput', 'Prof');
   await page.click('#btnCreate');
   await page.waitForSelector('.acard');
-  await page.click('.acard:nth-child(3)');
+  await page.evaluate(() => {
+    sendMsg({ t: 'build', b: { cls: 'grunt', level: 1, stats: {}, perks: [] } });
+    sendMsg({ t: 'weapon', id: 'classic' });
+  });
   await page.click('#btnStart');
   await page.waitForSelector('#screen-game.active');
   await wait(1200);
@@ -40,7 +43,8 @@ const wait = ms => new Promise(r => setTimeout(r, ms));
     throw new Error('stuck');
   };
   let g = 0;
-  while ((await page.evaluate(() => S.roomIdx)) < 3 && g++ < 6) await advance();
+  // walk until VERITY is in the room; a floor is four slots plus the boss now
+  while (!(await page.evaluate(() => !!(S.snap && S.snap.boss))) && g++ < 9) await advance();
   await wait(1200);
 
   await page.evaluate(() => sendMsg({ t: 'tp', bosshp: 0.2, hp: 99999 }));

@@ -150,6 +150,96 @@ const Sfx = (() => {
     A3: 220, C4: 261.63, D4: 293.66, E4: 329.63, F4: 349.23, G4: 392, A4: 440, C5: 523.25,
   };
 
+  /* Real music, when it is there. Four tracks by Clément Panchout, streamed
+     through <audio> elements rather than decoded into AudioBuffers — three
+     minutes of stereo is ~30MB decoded and there is no reason to hold that in
+     memory to play it once. Each element gets its own gain node, so the
+     crossfade below is exactly the crossfade the synth uses.
+
+     If a file 404s or the browser refuses the codec, that track quietly falls
+     back to the sequencer. The game never goes silent because of a bad path. */
+  const TRACK_FILES = ['menu', 'combat', 'shop', 'boss'];
+  const Streams = (() => {
+    const el = {}, gain = {}, ready = {}, dead = {};
+    let ext = null;
+
+    function pickExt() {
+      if (ext) return ext;
+      const a = document.createElement('audio');
+      ext = (a.canPlayType && a.canPlayType('audio/ogg; codecs=vorbis')) ? 'ogg' : 'mp3';
+      return ext;
+    }
+
+    function load(name) {
+      if (el[name] || dead[name]) return el[name] || null;
+      try {
+        const a = new Audio();
+        a.src = `assets/music/${name}.${pickExt()}`;
+        a.loop = true;
+        a.preload = 'auto';
+        a.crossOrigin = 'anonymous';
+        a.volume = 1;
+        a.addEventListener('error', () => { dead[name] = 1; ready[name] = 0; });
+        a.addEventListener('canplay', () => { ready[name] = 1; });
+        const src = ctx.createMediaElementSource(a);
+        const g = ctx.createGain();
+        g.gain.value = 0.0001;
+        src.connect(g);
+        g.connect(musicBus);
+        el[name] = a; gain[name] = g;
+        return a;
+      } catch (e) {
+        dead[name] = 1;
+        return null;
+      }
+    }
+
+    return {
+      has(name) { return TRACK_FILES.includes(name) && !dead[name]; },
+      // returns false if the file is not usable, so the caller can fall back
+      fade(name, to, secs) {
+        const a = load(name);
+        if (!a || dead[name]) return false;
+        const t = ctx.currentTime;
+        const g = gain[name];
+        g.gain.cancelScheduledValues(t);
+        g.gain.setValueAtTime(Math.max(0.0001, g.gain.value), t);
+        g.gain.linearRampToValueAtTime(Math.max(0.0001, to), t + secs);
+        if (to > 0) {
+          const p = a.play();
+          if (p && p.catch) p.catch(() => { /* still waiting on a gesture */ });
+        } else {
+          // let the fade finish before stopping, or the tail cuts off
+          clearTimeout(a._stop);
+          a._stop = setTimeout(() => { try { if (g.gain.value < 0.01) a.pause(); } catch (e) {} }, secs * 1000 + 120);
+        }
+        return true;
+      },
+      stopAll(secs) { for (const n of TRACK_FILES) if (el[n]) this.fade(n, 0, secs || 0.4); },
+      // Muting has to stop the decoder, not just the gain. A paused <audio>
+      // costs nothing; one held at zero volume still decodes every frame,
+      // which is real CPU taken from the renderer for no sound at all.
+      pauseAll() {
+        for (const n of TRACK_FILES) {
+          if (!el[n]) continue;
+          clearTimeout(el[n]._stop);
+          try { el[n].pause(); } catch (e) {}
+        }
+      },
+      resume(name) {
+        if (!el[name] || dead[name]) return;
+        const p = el[name].play();
+        if (p && p.catch) p.catch(() => {});
+      },
+      level(name) { return gain[name] ? +gain[name].gain.value.toFixed(3) : 0; },
+      state(name) { return dead[name] ? 'dead' : (ready[name] ? 'ready' : (el[name] ? 'loading' : 'idle')); },
+      // live elements and how many of them are actually decoding
+      running() { return TRACK_FILES.filter(n => el[n] && !el[n].paused).length; },
+      loaded() { return TRACK_FILES.filter(n => !!el[n]).length; },
+      get ext() { return pickExt(); },
+    };
+  })();
+
   const Music = (() => {
     const BPM = 104;
     const SPB = 60 / BPM / 4;       // one sixteenth
@@ -323,9 +413,15 @@ const Sfx = (() => {
         sets++;
         const t = ctx.currentTime;
         const f = fade === undefined ? 1.8 : fade;
+
+        // Recorded track first; the sequencer is what plays when there isn't
+        // one. Whichever it is, the crossfade is identical.
+        const useFile = Streams.fade(name, 1, f);
+        for (const k of order) if (k !== name) Streams.fade(k, 0, f);
+
         for (const k of order) {
           const tr = tracks[k];
-          const to = k === name ? 1 : 0;
+          const to = (k === name && !useFile) ? 1 : 0;
           // A track already heading where it needs to go keeps the ramp it
           // has. Restarting an in-flight fade from its current value every
           // time set() is called is Zeno's paradox with a gain node: the
@@ -357,6 +453,7 @@ const Sfx = (() => {
         if (timer) { clearInterval(timer); timer = null; }
         started = false; current = null;
         if (!ctx) return;
+        Streams.stopAll(0.6);
         const t = ctx.currentTime;
         for (const k of order) {
           tracks[k].level = 0;
@@ -373,7 +470,12 @@ const Sfx = (() => {
       get debug() {
         return {
           state: current, running: !!ctx && ctx.state === 'running', steps: scheduled, sets,
-          levels: order.map(k => [k, +tracks[k].gain.gain.value.toFixed(3)]),
+          // the level of whichever source is actually carrying each track
+          levels: order.map(k => [k, Math.max(
+            +tracks[k].gain.gain.value.toFixed(3), Streams.level(k))]),
+          files: order.map(k => [k, Streams.state(k)]),
+          streams: { loaded: Streams.loaded(), running: Streams.running() },
+          ext: Streams.ext,
         };
       },
     };
@@ -400,6 +502,9 @@ const Sfx = (() => {
       muted = !muted;
       try { localStorage.setItem('bm_mute', muted ? '1' : '0'); } catch (e) {}
       ensure(); applyVolumes();
+      // stop the decoders too, not just the gain — see Streams.pauseAll
+      if (muted) Streams.pauseAll();
+      else if (Music.state) Streams.resume(Music.state);
       return muted;
     },
 
@@ -499,6 +604,47 @@ const Sfx = (() => {
       tone('sawtooth', 160, 620, t, 0.18, 0.7, 0.19);
       tone('sine', 80, 240, t, 0.2, 0.8, 0.16);
       burst(t + 0.1, 0.5, 0.10, 1800, 0.6);
+    },
+
+    // ----------------------------------------------------------- melee
+    // A swing is air, not impact — the hit sound lands separately, so these
+    // two together are what make a miss feel different from a connect.
+    swing(kind) {
+      if (!ok('swing', 40)) return;
+      const t = ctx.currentTime;
+      const heavy = kind === 'warhammer' || kind === 'greataxe';
+      const long = kind === 'chainwhip' || kind === 'spear';
+      if (heavy) {
+        burst(t, 0.20, 0.13, 380, 0.7, 'lowpass');
+        tone('sine', 220, 70, t, 0.02, 0.20, 0.09);
+      } else if (long) {
+        burst(t, 0.15, 0.09, 1500, 1.4);
+        tone('sawtooth', 900, 260, t, 0.01, 0.14, 0.05);
+      } else {
+        burst(t, 0.09, 0.10, 2600, 1.1);
+        tone('sawtooth', 1700, 700, t, 0.006, 0.08, 0.045);
+      }
+    },
+    block() {
+      if (!ok('block', 80)) return;
+      const t = ctx.currentTime;
+      tone('square', 1200, 900, t, 0.004, 0.09, 0.10);
+      burst(t, 0.10, 0.10, 3400, 3);
+    },
+    forge() {
+      if (!ok('forge', 200)) return;
+      const t = ctx.currentTime;
+      // two hammer strikes and a ring
+      [0, 0.16].forEach(o => { burst(t + o, 0.09, 0.18, 1800, 3); tone('square', 320, 180, t + o, 0.004, 0.09, 0.08); });
+      tone('triangle', 1320, 1320, t + 0.3, 0.01, 0.7, 0.09);
+    },
+    curse() {
+      if (!ok('curse', 300)) return;
+      const t = ctx.currentTime;
+      Music.duck(1.4);
+      tone('sawtooth', 220, 55, t, 0.06, 1.1, 0.20);
+      tone('sine', 110, 40, t, 0.08, 1.3, 0.16);
+      tone('sawtooth', 311, 155, t + 0.05, 0.06, 1.0, 0.10, 12);   // tritone
     },
 
     // ------------------------------------------------------------ boss

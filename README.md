@@ -1,60 +1,141 @@
 # BLACKMARK
 
-A co-op top-down roguelite for the browser. Valorant's agents and gunplay, Soul Knight's run structure. Up to four players, ball avatars with your own uploaded face, fourteen rooms, and a very large yellow sphere that will not stop smiling.
+A co-op top-down roguelite for the browser. Build a character, pick a blade or a gun, and choose which door you walk through. Up to four players, ball avatars with your own uploaded face, fifteen rooms across three floors, and a very large yellow sphere that will not stop smiling.
 
 ## The loop
 
 Soul Knight's shape, one room at a time:
 
 1. **Clear the room.** Doors stay shut until every enemy is dead. Enemies arrive in waves.
-2. **Pick a door.** Three doors open in the top wall, each labelled with what it promises — **PROTOCOL**, **CREDITS**, **REPAIR** or **WEAPON**. Whoever walks into one starts a three-second countdown and the whole squad moves.
-3. **Repeat.** Every fourth room is **VERITY**. After each boss there's a **supply point** where you spend credits.
+2. **Pick a door.** Two or three doors open in the top wall, each one a different **room type** — colour and icon, no reading required. Whoever walks into one starts a three-second countdown and the whole squad moves.
+3. **Repeat.** Every fifth room is **VERITY**.
 
-Fourteen rooms across three floors. Die and the run resets — protocols, guns, credits, all of it. **Marks** are the exception: they are paid for every room you clear, win or lose, and they buy permanent upgrades in the armoury.
+Four rooms then a boss, three times over. Die and the run resets — protocols, weapons, credits, curses, all of it. **Marks** are the exception: they are paid for every room you clear, win or lose, and they buy permanent unlocks in the armoury.
 
 ### Shield, then health
 
-Straight from Soul Knight's armour rule: **shield soaks damage first and regenerates** after 4.5 quiet seconds. **Health does not come back on its own** — med kits, Warden's Mend, the REPAIR door, and Vitals protocols are the only ways.
+Straight from Soul Knight's armour rule: **shield soaks damage first and regenerates** after 4.5 quiet seconds. **Health does not come back on its own** — med kits, a Warden's Mend, a Rest room and Vitals protocols are the only ways.
 
 ### Down, not dead
 
 At zero health you're **downed**, not out. A teammate stands next to you for three seconds and you're back at 45%. Bleed out for 28 seconds with nobody coming and you're out of the run. Everyone down at once ends it.
 
+## The doors
+
+Every door is a promise about what is behind it, and you only get to take one. That is the whole structure of a run: not what you find, but what you give up to find it.
+
+| door | colour | what is behind it |
+|---|---|---|
+| **Contested** | pale | Enemies. Clear it to move on. |
+| **Elite** | red | One of them is six times the size. It always drops loot. |
+| **Treasure** | gold | A chest, no fight. Take it and go. |
+| **Supply** | jade | Six stalls: a gun, a blade, a protocol cache, a med kit, a plate, a vault key. |
+| **Forge** | ember | Temper the weapon you are carrying (+18% damage), or hammer an affix into it. Costs a forge token or 260 credits. |
+| **Curse** | violet | Two sigils. Each trades something permanent and bad for something permanent and good. Taken per player, not per squad. |
+| **Rest** | cyan | Full health and shield, and your perks come free to move. |
+| **Challenge** | yellow | One rule — untouched, on a clock, steel only, one health, or no dashing. Meet it for a large payout. |
+| **Ambush** | dark red | It says TREASURE on the way in. It is not, until you survive it — then it pays like a vault. |
+| **Vault** | blue | Locked. Needs a key found elsewhere on the floor. Best loot in the game. |
+
+The Vault door is never offered unless someone in the squad is carrying a key, because a locked door you cannot open is a punishment for reading the UI.
+
+## Building a character
+
+There are no preset agents. You build a runner and the build is the game: a class, five attributes, four perks and a look. Three ideas hold it up.
+
+**Attributes are scarce and capped per class.** You get 8 points at level 1 and 2 per level after. More importantly, every class caps every attribute differently — a GRUNT tops out at 6 TEMPO no matter how many levels you pour in, and a REAVER will never get past 5 GUARD. You cannot make the same character twice by accident, and you cannot fix a class's weakness by grinding. That scarcity is what turns a stat screen into a decision. It is the same reason NBA 2K's MyPlayer builder caps attributes against each other instead of handing out a flat pool.
+
+**Perks are gated on attributes.** Every perk shows what it needs, and the ones you cannot afford are greyed out with the requirement lit up in red. Pick the perk you want first, then work backwards to the points — that inversion is what makes allocation a plan instead of five sliders and a shrug. 2K26 did the same thing with "Build via Badges".
+
+**Weapons scale off different attributes.** Heavy melee rides POWER on a steeper curve; fast blades and most guns ride FINESSE. Two runs carrying the same katana feel different depending on where the points went. Dead Cells does this with Brutality/Tactics/Survival and it is why the same weapon can be a different weapon.
+
+### The attributes
+
+| | what it does |
+|---|---|
+| **POWER** | +3% damage, and +4.5% on melee with a wind-up |
+| **FINESSE** | +2.5% attack speed, +0.9% crit, faster reloads |
+| **VITALITY** | +9 max health |
+| **GUARD** | +7 max shield, and it regenerates faster |
+| **TEMPO** | +1.6% move speed, shorter cooldowns and dashes |
+
+### The classes
+
+| | caps | Ability (Q) | Ultimate (F) |
+|---|---|---|---|
+| **GRUNT** · free | VIT/GRD 20, TMP 6 | **Bulwark** — plant a shield that blocks fire from the front | **Hold the Line** — 8s unmovable, 60% less damage |
+| **SWIFT** · free | TMP 20, FIN 18 | **Blink** — dash through anything, untouchable while moving | **Afterimage** — 7s: every dash leaves a copy that fires with you |
+| **HEAVY** · 30 mk | POW 20 | **Quake** — slam the floor, knock back and stagger | **Overkill** — 8s: every hit explodes |
+| **SCOUT** · 35 mk | FIN 20 | **Mark** — tag every enemy, tagged take +30% | **Killing Floor** — three sweeping energy lines |
+| **WARDEN** · 45 mk | GRD 20 | **Mend** — heal yourself and every ally nearby | **Second Watch** — pick up every downed ally at half health |
+| **REAVER** · 60 mk | POW 20, TMP 18, **GRD 5** | **Rush** — dash forward and cut everything you pass through | **Red Harvest** — 9s: kills heal you and reset your dash |
+
+### Your character is a file
+
+No accounts and no database. **Save character to file** writes a `.blackmark.json` you keep; **Load character** reads it back, on any machine. Marks and unlocks stay with the browser that earned them; the character itself travels with you.
+
+Because the file is on your disk it is editable with a text editor, so the server treats every imported build as hostile input and **re-validates all of it**: the class must be unlocked, every attribute is clamped to its class cap, an over-spent sheet is trimmed from the highest attribute down until it fits the budget, and any perk whose requirement is no longer met is dropped. Nothing is rejected outright — a mangled save gets repaired and the game tells you in plain words what it had to change, because punishing someone for a bad copy-paste helps nobody.
+
+## Weapons
+
+Seventeen, in two families, one primary slot. You take a gun or you take a blade.
+
+**Guns** — Classic, Hornet (three-round burst), Spectre, Sheriff, Judge, Vandal, Recurve (draw to full, punches through three), Odin, Operator. Real magazines, reloads, spread and fire modes.
+
+**Blades** — Short Blade, Katana (each cut in a chain hits harder), Twin Fangs (fastest, doubles from behind), Spear (thrusts through everything in the line), Scythe (wide sweep, lifesteal), Greataxe (cuts the whole arc at once), Warhammer (no combo, a shockwave and a stagger), Chain Whip (longest reach, and shields do not stop it).
+
+### How melee works
+
+One swing is **wind-up → active → recovery**, with a combo window hanging off the end of the active frames. That shape is what every melee system worth copying has in common: the wind-up is the telegraph, the active frames are the promise, and the recovery is the price you pay for missing. All three are drawn differently — a thin outline, a bright filled sweep, a fading ghost — so a fight can be read instead of guessed at.
+
+Each target can only be caught once per swing, so a slow weapon does not shred something just by overlapping it for longer. A swing **lunges** you forward, further on the last hit of a combo, so a blade user is not permanently one step short of the thing they are trying to hit.
+
+The balance answer to "why would I ever walk into a bullet hell" is that a blade pays you for it: **+18% max health**, a **20% shorter dash cooldown**, and no ammo to run out of.
+
+## Room drops
+
+| | rarity | |
+|---|---|---|
+| Field Kit / Plate / Credits | common | heals 40 / restores shield / spending money |
+| Weapon | rare | swap your primary; the old one stays on the floor |
+| Protocol / Vault Key / Stat Shard | epic | a run upgrade now / opens one vault / +1 to an attribute for the rest of the run |
+| Forge Token | legendary | one free upgrade at any forge |
+
+A Stat Shard still respects your class cap. If the attribute is already maxed it converts to credits and says so, rather than silently doing nothing.
+
 ## The armoury — what carries over
 
 A roguelike keeps nothing between attempts. A roguelite is defined by keeping *something*, and that something here is **marks**: 2 per room cleared, 10 per boss killed, 25 for finishing a run. They are paid out whether you win or die, because a failed run that banks nothing makes the early attempts feel wasted.
 
-Marks are spent in the lobby armoury on permanent unlocks:
-
 | | cost | effect |
 |---|---|---|
-| Recruit WARDEN / SIGHT / EMBER | 20 / 35 / 50 | Unlock the agent. DART is free from the start. |
+| Recruit HEAVY / SCOUT / WARDEN / REAVER | 30 / 35 / 45 / 60 | Unlock the class. GRUNT and SWIFT are free. |
 | Reinforced Plating | 12 / 22 / 36 | +12 max shield per level |
 | Field Rations | 12 / 22 / 36 | +12 max health per level |
 | Requisition | 10 / 18 / 28 | +70 starting credits per level |
-| Sidearm Licence | 45 | Start every run with the Spectre |
-| Contingency | 60 | Start every run with one protocol already online |
+| Armoury Access | 45 | Start with a tier-1 weapon of your family |
+| Contingency | 60 | Start with one protocol already online |
+| Deep Wiring | 55 / 90 | +1 perk slot per level |
+| Training Regimen | 40 / 70 / 110 | +2 build points per level, on every character |
 
 Progress is kept server-side in `data/profiles.json`, keyed to a profile id your browser generates and stores. There are no accounts — that id is all it takes, which is spoofable and completely fine for a co-op PvE game where the only person you could cheat is yourself. On Render's free tier the disk is ephemeral, so attach a persistent disk if you want progress to survive a redeploy.
 
-## The agents
-
-| | Ability (Q) | Ultimate (F) |
-|---|---|---|
-| **DART** · 90hp, fast | **Updraft** — blink forward, briefly untouchable | **Bladestorm** — 7s of piercing rounds at double fire rate |
-| **WARDEN** · 130hp, slow | **Mend** — heal yourself and every ally nearby | **Resurrection** — instantly pick up every downed ally |
-| **SIGHT** · 105hp | **Recon** — pulse marks every enemy, marked take +30% | **Hunter's Fury** — three sweeping energy lines |
-| **EMBER** · 115hp | **Blaze** — wall of fire, burns them, heals you | **Run It Back** — 10s: your next death sends you back here instead |
-
-Ultimates charge on kills. Everything else is a cooldown.
-
-## Guns
-
-Seven, Valorant-flavoured: Classic, Spectre, Sheriff, Judge, Vandal, Odin, Operator. Real magazines, reloads, spread and fire modes — the Operator punches through two bodies, the Judge wants you uncomfortably close. You find them behind WEAPON doors and buy them at supply points. Picking one up drops your old one on the floor for a teammate.
-
 ## Protocols
 
-Eighteen stacking upgrades, offered three at a time behind PROTOCOL doors and in the shop. Overclock, Hollow Point, Rail Rounds, Siphon, Backlash, Twin Barrel, Executioner and friends. They stack all run and vanish when it ends. That's the roguelite.
+Nineteen stacking upgrades, offered three at a time from protocol drops and the shop. Overclock, Hollow Point, Rail Rounds, Siphon, Reaper's Due, Backlash, Twin Barrel, Executioner and friends — several read for both weapon families, so Extended Mag is +40% magazine on a gun and +18% reach on a blade. They stack all run and vanish when it ends. That's the roguelite.
+
+## Curses
+
+Six of them, one door. Each is a real trade, taken by one player rather than the squad, and permanent for the run:
+
+| | costs | gives |
+|---|---|---|
+| **Brittle** | −40% max shield | +30% damage |
+| **Frail** | −30 max health | +25% attack speed |
+| **Greedy** | shops cost 60% more | +80% credits from kills |
+| **Blind** | the room is darker | +20% crit chance |
+| **Leaden** | −18% move speed | +45 max health |
+| **Exposed** | shields never regenerate | kills heal 6 |
 
 ## VERITY
 
@@ -69,6 +150,8 @@ Its eyes track the nearest player. It blinks. It squashes when it hits a wall. A
 ## The environment
 
 Three biomes, one per floor: **THE VAULT** (cold concrete, steel crates, blue strip lights), **OVERGROWTH** (moss, roots, bones, green light), **THE FURNACE** (iron, glowing floor seams, ash, orange light). Each room is generated fresh with structural cover, ruined blocks, crate clusters, prop dressing that runs along the architecture rather than scattering, wall lamps that cast real light cones, drifting dust, and doors cut into the top wall that visibly unlock when the room clears.
+
+On top of that, every room type is **dressed** — a gold chest and candles for Treasure, an anvil and braziers for the Forge, shelves and crates for Supply, a barred gate for the Vault, a horned sigil and cobwebs for a Curse. The furniture is placed by the server so every client sees the same anvil in the same spot, and it is deliberately laid out above and below the band where the interactive stalls sit, because a prop underneath something you have to stand on is just clutter you walk through. Quiet room types also forbid cover blocks across their middle: a block landing on a sigil's label makes the room unreadable, and hoping the roll misses is not a plan.
 
 The whole room fits on screen at once, the way Soul Knight reads.
 
@@ -93,6 +176,29 @@ The atlas drives the floors, walls, doors, columns, crates, banners, floor featu
 Players stay as balls wearing your uploaded photo, and VERITY stays hand-drawn — there's no giant yellow smiley in a dungeon tileset. Arena geometry snaps to a 32px grid (16px art at 2×) so tiles line up exactly.
 
 To point a different enemy at a different sprite, edit `ENEMY_SPRITE` in `public/atlas.js` — one line each.
+
+### The room furniture — Pixel Poem
+
+`public/assets/props.png` and `public/assets/chars.png` are built by `tools/extract_pixelpoem.py` from the **Pixel Poem** dungeon pack. The files that pack ships as previews are promo images rather than tilesheets, but they are clean nearest-neighbour upscales — the scene GIF is exactly 3×, the character sheet exactly 4× — so downscaling by that factor recovers the original pixels with nothing lost. The script does that, keys the floor (and, for wall-mounted pieces, the masonry) out from behind each prop, and writes both atlases plus the coordinate table in `public/pixelpoem.js`.
+
+That gives 41 props — gold and silver chests, potions, shelves, crates, a forge bench, a sword, a ladder, a vault gate, a key, banners, skulls, bones, cobwebs, and animated torches, braziers and candles — plus 14 characters at two idle frames each. Rerun the script with `PP_UPLOADS=<dir>` pointing at the pack if you ever get the real sheets; the mapping is at the top of the file.
+
+### The weapons — Oubliette
+
+`public/assets/weapons.png` is packed by `tools/extract_weapons.py` from the **Oubliette weapon pack** by Timberwolf Games (free tier). Those sprites are drawn side-on with the grip at the left, which is exactly the orientation a held weapon needs, so each one is rotated straight to the aim angle. Every entry in `public/weapons_art.js` carries a `grip` fraction — where the hand closes on the shaft — and the weapon pivots about *that*, not about its own centre. Getting that pivot right is the difference between a sword being held and a sword being glued to a circle.
+
+Only the eight blades the game actually has are packed. To change which sprite a weapon wears, edit `MAP` at the top of the script and rerun it.
+
+### Attribution
+
+| what | who | notes |
+|---|---|---|
+| Dungeon tileset | **0x72** — DungeonTileset II v1.7 | CC0 |
+| Room furniture and characters | **Pixel Poem** — dungeon tileset | recovered from the pack's preview images |
+| Weapon sprites | **Timberwolf Games** — Oubliette weapons (free tier) | |
+| Music | **Clément Panchout** | *Time Flies* (2016), *The Sicko Gecko*, *Unrecord* (2023), *MW FUP — Chaotic Boss* |
+
+**Check the licences before you ship this publicly.** The 0x72 set is CC0 and safe. The other three are not verified here — confirm what Pixel Poem, Timberwolf Games and Clément Panchout allow for your use. Every one of them is optional: delete the files and the game falls back to code-drawn art and synthesised music without a single error.
 
 ## Running it
 
@@ -130,6 +236,7 @@ node run-stress.js          # four clients spamming abilities and fire; asserts
 node run-browser-stress.js  # ability-ring regression, frozen-loop detection,
                             # and a bullet-flood frame-rate test
 node run-polish.js          # hit stop, camera punch, music crossfades, mixer
+node run-rooms.js           # screenshots every room type: shot-room-*.png
 node run-profile.js         # bisects frame cost by disabling each draw stage
 ```
 
@@ -137,24 +244,30 @@ node run-profile.js         # bisects frame cost by disabling each draw stage
 
 ## Sound
 
-Every sound is synthesised at runtime with WebAudio — no audio files, no extra requests, nothing to 404. `public/audio.js` builds each effect from oscillators and filtered noise: gunfire has a different character per weapon, hits and crits are distinct, VERITY has its own low roar and phase-change hit, and the UI has click and confirm tones. Sounds are throttled per type and voice-capped so a held Odin can't turn into a wall of noise.
+Every **effect** is synthesised at runtime with WebAudio — no files, no extra requests, nothing to 404. `public/audio.js` builds each one from oscillators and filtered noise: gunfire has a different character per weapon, hits and crits are distinct, VERITY has its own low roar and phase-change hit, and the UI has click and confirm tones. Sounds are throttled per type and voice-capped so a held Odin can't turn into a wall of noise.
 
 The mix runs on three buses — `sfx` and `music` into a `master`, and the master through one compressor so a bullet-hell plus a boss track can't clip. Browsers block audio until the first gesture, so the context is created lazily on the first click or keypress. Mute with the button top-right or the **M** key; the choice is remembered. If a machine has no audio device the whole thing fails silently and the game plays on.
 
 ### Music
 
-Four tracks, all synthesised the same way, all on one shared clock at 104 BPM in A minor:
+Four tracks, four states:
 
 | Track | Where | What it is |
 |---|---|---|
-| `menu` | menu, lobby, results | a slow breathing pad, nothing percussive |
-| `shop` | supply rooms | soft arpeggio over a heartbeat kick — the safe beat between fights |
-| `combat` | fight rooms | driving eighths, hat grid, a minor riff on top |
-| `boss` | once VERITY is actually in the room | half-time weight, a sixteenth sub line, a tritone stab |
+| `menu` | menu, lobby, results | *Time Flies* — the quietest, sparsest, darkest of the four |
+| `shop` | supply, forge, rest, treasure, curse, vault | *Unrecord* — bright and atmospheric, safe but not comfortable |
+| `combat` | fight, elite, challenge, ambush | *The Sicko Gecko* — the busiest and most driving |
+| `boss` | once VERITY is actually in the room | *MW FUP — Chaotic Boss* — the loudest and harshest |
 
-It's a step sequencer with a 120ms lookahead, not a set of loop files, which is what makes the transitions work: because every track shares the clock and the key, a crossfade lands in time and in tune, and nothing ever hard-cuts. That's deliberate. Heqing Chen's *Polishing and Fitting Game Music and Sound Effects to Improve Player Immersion* (Northeastern, 2021) playtested exactly this game shape — a calm area track and a tense combat track — and the loudest complaint in the first round was the **switch between them**: "abrupt conversion", "too nervous". Every state change here is a 1.4–2.8s fade, and a track keeps playing notes all the way down rather than stopping the instant it's no longer current.
+Which track went where was decided by measuring them, not by reading the titles: RMS, onset density and spectral centroid, and the ordering fell out cleanly. They ship as OGG with an MP3 fallback, normalised to −18 LUFS so music sits under the effects — 11MB for all four instead of 71MB of WAV.
 
-Two more findings from that study are wired in directly. Testers kept saying individual effects were too quiet or that they "did not notice" one — so the ability sounds are now four distinct *timbres* rather than four pitches of the same sound (DART is a rising whip of air, WARDEN a struck bell, SIGHT a scanning sweep, EMBER an ignition), and killing VERITY gets a dedicated fanfare that ducks the music under it instead of reusing the phase-change hit. And the study's other complaint was structural — there was no volume control at all — so the dock at top-right has master, music and effects sliders, remembered per browser, reachable from the menu as well as mid-fight.
+Behind them sits a **synthesised fallback**: a four-track step sequencer at 104 BPM in A minor with a 120ms lookahead. If a file 404s or a browser refuses the codec, that track quietly plays the sequencer instead and nobody hears silence. Either way the crossfade is the same code.
+
+Streams are `<audio>` elements through `MediaElementAudioSourceNode`, not decoded buffers — three minutes of stereo is ~30MB decoded and there is no reason to hold that in memory to play it once. **Muting pauses the decoders**, not just the gain: an element held at zero volume still decodes every frame, which is real CPU taken from the renderer for no sound at all.
+
+Nothing ever hard-cuts, and that is deliberate. Heqing Chen's *Polishing and Fitting Game Music and Sound Effects to Improve Player Immersion* (Northeastern, 2021) playtested exactly this game shape — a calm area track and a tense combat track — and the loudest complaint in the first round was the **switch between them**: "abrupt conversion", "too nervous". Every state change here is a 1.4–2.8s fade, and a track keeps playing notes all the way down rather than stopping the instant it's no longer current.
+
+Two more findings from that study are wired in directly. Testers kept saying individual effects were too quiet or that they "did not notice" one — so every ability has its own *timbre* rather than its own pitch of the same sound (SWIFT is a rising whip of air, WARDEN a struck bell, SCOUT a scanning sweep, HEAVY an impact, REAVER an ignition), each melee family has its own swing (a heavy weapon moves air, a whip cuts it), and killing VERITY gets a dedicated fanfare that ducks the music under it instead of reusing the phase-change hit. And the study's other complaint was structural — there was no volume control at all — so the dock at top-right has master, music and effects sliders, remembered per browser, reachable from the menu as well as mid-fight.
 
 ## Game feel
 
@@ -237,8 +350,8 @@ Both set `BM_TEST=1`, which enables a teleport/debug message so tests can place 
 
 ## How it's built
 
-- `server.js` — authoritative simulation at 30Hz, snapshots at 30Hz. Clients send intent only (movement bits, aim angle, "I pressed Q"). Positions, damage, loot, boss AI and the run state machine all live here, so a modified client can't shoot through walls or hand itself protocols.
-- `data.js` — all the content: guns, agents, protocols, enemy archetypes. Tuning lives here, one file, plain numbers.
+- `server.js` — authoritative simulation at 30Hz, snapshots at 30Hz. Clients send intent only (movement bits, aim angle, "I pressed Q"). Positions, damage, melee arcs, loot, room types, boss AI and the run state machine all live here, so a modified client can't shoot through walls, hand itself protocols, or arrive with an illegal character sheet.
+- `data.js` — all the content: classes, attributes, perks, weapons, room types, curses, challenges, protocols, enemy archetypes. Tuning lives here, one file, plain numbers.
 - `public/client.js` — canvas renderer. Snapshot interpolation, baked floor layers per room, biome palettes, particles, screen shake, hit stop, camera punch, and VERITY's face.
 - `public/audio.js` — the whole mix: synthesised effects, the four-track music sequencer, and the three volume buses.
 - Avatars are centre-cropped and downscaled to 128px JPEG in the browser, so they cost ~6KB and get relayed once, not per frame.
@@ -248,3 +361,5 @@ Both set `BM_TEST=1`, which enables a teleport/debug message so tests can place 
 - No client-side prediction, so movement has a small delay at high ping. Fine within a continent.
 - No mobile controls yet — needs virtual sticks.
 - Floors 2 and 3 reuse VERITY at higher tiers until the next boss exists.
+- Levelling is manual: a character's level lives in its file and nothing raises it yet, so every build starts at 8 points until Training Regimen is bought. Wiring marks into levels is a few lines in `endRun` when you want it.
+- Guns have no sprites — the Oubliette pack is a melee pack, so guns are still drawn as code art in the hand.

@@ -175,6 +175,105 @@ kbd{font-family:var(--mono);font-size:10px;letter-spacing:.1em;text-transform:up
 .acard .skill-line kbd{flex:none;margin-top:1px}
 .acard .skill-line em{font-style:normal;color:var(--fg)}
 
+.acard .arow.caps{flex-wrap:wrap;gap:6px 10px;font-family:var(--mono);font-size:10px}
+.acard .arow.caps b{color:var(--ac)}
+.acard .aff{font-size:10px;letter-spacing:.12em;text-transform:uppercase;color:var(--fg-faint);margin-top:10px}
+
+/* ================================================== character builder */
+.build-head{display:flex;justify-content:space-between;align-items:baseline;gap:16px;flex-wrap:wrap;margin:30px 0 14px}
+.build-io{display:flex;gap:16px}
+.lnk{background:none;border:none;color:var(--fg-faint);font-size:12px;cursor:pointer;padding:4px 0;
+  text-decoration:underline;text-underline-offset:3px;font-family:inherit}
+.lnk:hover{color:var(--gold)}
+/* the ::before marker is its own flex item, so the counter is pushed right
+   with margin rather than space-between — otherwise the heading text itself
+   ends up floating off to the right */
+.panel-label.sub{margin:22px 0 10px;display:flex;justify-content:flex-start;align-items:baseline;gap:4px}
+.panel-label .pts{margin-left:auto;letter-spacing:.08em;text-transform:none;color:var(--fg-dim)}
+.panel-label .pts b{color:var(--gold)}
+.panel-label .pts b.none{color:var(--fg-faint)}
+
+.build-cols{display:grid;grid-template-columns:1fr 300px;gap:22px;align-items:start}
+@media (max-width:860px){.build-cols{grid-template-columns:1fr}}
+
+/* --- attributes. The cap marker on the track is the point of this row:
+   you can see where the class stops you before you spend anything. */
+.stat-list{display:flex;flex-direction:column;gap:9px}
+.srow{
+  display:grid;grid-template-columns:78px 1fr 26px 30px 26px 32px;gap:9px;align-items:center;
+  background:linear-gradient(160deg,rgba(255,255,255,.035),rgba(255,255,255,.006));
+  border:1px solid var(--line);padding:9px 12px;
+  clip-path:polygon(0 0,calc(100% - 10px) 0,100% 10px,100% 100%,10px 100%,0 calc(100% - 10px));
+}
+.srow .sname{font-size:10px;letter-spacing:.15em;color:var(--sc);font-weight:700}
+.srow .sbar{position:relative;height:8px;background:rgba(0,0,0,.5);border:1px solid rgba(255,255,255,.08);overflow:hidden}
+.srow .sbar i{display:block;height:100%;background:var(--sc);box-shadow:0 0 12px -2px var(--sc);transition:width .14s}
+.srow .sbar u{position:absolute;top:-3px;width:2px;height:14px;background:rgba(255,255,255,.55)}
+.srow .sbtn{
+  width:26px;height:26px;padding:0;background:rgba(255,255,255,.05);border:1px solid var(--line);
+  color:var(--fg);font-size:15px;line-height:1;cursor:pointer;font-family:inherit;
+}
+.srow .sbtn:hover:not(:disabled){border-color:var(--sc);color:var(--sc)}
+.srow .sbtn:disabled{opacity:.25;cursor:not-allowed}
+.srow .sval{text-align:center;font-weight:700;font-size:14px}
+.srow .scap{font-size:10px;color:var(--fg-faint)}
+.srow .sblurb{grid-column:1/-1;font-size:11px;color:var(--fg-faint);margin-top:1px}
+
+/* --- perks. Requirements are shown on every card, met ones lit, so the
+   list doubles as the instructions for where to spend. */
+.perk-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(196px,1fr));gap:9px}
+.pkcard{
+  position:relative;text-align:left;cursor:pointer;padding:11px 13px;
+  background:linear-gradient(160deg,rgba(255,255,255,.04),rgba(255,255,255,.006));
+  border:1px solid var(--line);
+  clip-path:polygon(0 0,calc(100% - 10px) 0,100% 10px,100% 100%,10px 100%,0 calc(100% - 10px));
+  transition:border-color .14s,transform .14s;
+}
+.pkcard:hover{transform:translateY(-2px)}
+.pkcard.t1{border-left:2px solid #6f7a90}
+.pkcard.t2{border-left:2px solid var(--jade)}
+.pkcard.t3{border-left:2px solid var(--gold)}
+.pkcard.on{border-color:var(--gold);background:linear-gradient(160deg,rgba(230,180,80,.16),rgba(230,180,80,.03))}
+.pkcard.on::after{content:"✓";position:absolute;top:7px;right:10px;color:var(--gold);font-size:12px;font-weight:700}
+.pkcard.unmet{opacity:.42}
+.pkcard .pkn{font-size:13px;font-weight:700;color:var(--fg)}
+.pkcard .pkb{font-size:11px;color:var(--fg-dim);margin:3px 0 7px;min-height:28px}
+.pkcard .pkr{display:flex;gap:6px;flex-wrap:wrap}
+.pkcard .pkr span{
+  font-family:var(--mono);font-size:9px;padding:2px 5px;
+  background:rgba(0,0,0,.4);border:1px solid rgba(255,255,255,.08);color:var(--fg-faint);
+}
+.pkcard .pkr span.ok{color:var(--jade);border-color:rgba(63,214,168,.4)}
+
+/* --- look */
+.look-row{display:flex;gap:14px;align-items:flex-start}
+#lookPreview{width:120px;height:120px;flex:none;background:rgba(0,0,0,.3);border:1px solid var(--line)}
+.look-fields{display:flex;flex-direction:column;gap:8px;flex:1;min-width:0}
+.look-fields label{display:flex;align-items:center;gap:9px;font-size:11px;letter-spacing:.1em;
+  text-transform:uppercase;color:var(--fg-faint)}
+.look-fields input[type=color]{width:38px;height:26px;padding:0;border:1px solid var(--line);background:none;cursor:pointer}
+.look-fields select{
+  flex:1;min-width:0;background:rgba(0,0,0,.4);border:1px solid var(--line);color:var(--fg);
+  font-family:inherit;font-size:11px;padding:5px 7px;cursor:pointer;
+}
+.look-fields .micro{margin:2px 0 0}
+
+/* --- starting weapon */
+.starter-row{display:grid;grid-template-columns:repeat(auto-fit,minmax(230px,1fr));gap:12px}
+.wcard{
+  text-align:left;cursor:pointer;padding:13px 15px;
+  background:linear-gradient(160deg,rgba(255,255,255,.04),rgba(255,255,255,.006));
+  border:1px solid var(--line);
+  clip-path:polygon(0 0,calc(100% - 12px) 0,100% 12px,100% 100%,12px 100%,0 calc(100% - 12px));
+  transition:border-color .14s,transform .14s;
+}
+.wcard:hover{transform:translateY(-2px)}
+.wcard.on{border-color:var(--gold);box-shadow:0 16px 34px -24px var(--gold)}
+.wcard .wk{font-size:9px;letter-spacing:.24em;color:var(--gold);font-weight:700}
+.wcard .wn{font-size:15px;font-weight:700;margin:2px 0 4px}
+.wcard .wd{font-family:var(--mono);font-size:10px;color:var(--fg-dim)}
+.wcard .wb{font-size:11px;color:var(--fg-faint);margin-top:6px}
+
 .roster{display:grid;grid-template-columns:repeat(auto-fill,minmax(132px,1fr));gap:12px;margin-bottom:30px}
 .rcard{
   background:linear-gradient(180deg,rgba(255,255,255,.04),rgba(255,255,255,.01));
@@ -242,6 +341,27 @@ kbd{font-family:var(--mono);font-size:10px;letter-spacing:.1em;text-transform:up
 }
 .wave-plate .lbl{font-size:9px;letter-spacing:.2em;text-transform:uppercase;color:var(--fg-faint)}
 .wave-plate .mono{font-weight:700;color:var(--blood-hot)}
+
+/* the room type, the challenge rule and the run inventory, all top-left under
+   the run plate — a door promised something, this is the receipt */
+.rp-kind{display:block;font-size:10px;letter-spacing:.16em;text-transform:uppercase;margin-top:5px;font-weight:700}
+.chal-plate,.inv-plate{
+  margin-top:7px;display:flex;gap:9px;align-items:center;pointer-events:auto;
+  background:rgba(9,11,16,.85);border:1px solid rgba(255,255,255,.12);
+  border-left:2px solid var(--gold);padding:5px 10px;
+  clip-path:polygon(0 0,calc(100% - 8px) 0,100% 8px,100% 100%,8px 100%,0 calc(100% - 8px));
+}
+.chal-plate .lbl{font-size:10px;letter-spacing:.16em;text-transform:uppercase;color:var(--gold);font-weight:700}
+.chal-plate .mono{font-size:12px;font-weight:700;color:var(--fg)}
+.chal-plate.failed{border-left-color:var(--blood);opacity:.6}
+.chal-plate.failed .lbl{color:var(--blood-hot);text-decoration:line-through}
+.inv-plate{border-left-color:var(--jade);gap:12px;flex-wrap:wrap;max-width:280px}
+.inv-plate span{font-size:11px;font-weight:700;letter-spacing:.06em}
+.inv-plate .ivk{color:#8ec5ff}
+.inv-plate .ivt{color:var(--gold)}
+.inv-plate .ivc{color:#d99bf0}
+.weapon-plate.melee .ammo b{color:var(--jade)}
+.weapon-plate.melee .magbar i{background:linear-gradient(90deg,#2f8f70,var(--jade))}
 .wp-dot{width:6px;height:6px;border-radius:50%;background:var(--blood);box-shadow:0 0 8px var(--blood);animation:wp 1.3s ease-in-out infinite}
 @keyframes wp{0%,100%{opacity:.35}50%{opacity:1}}
 

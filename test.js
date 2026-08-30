@@ -32,34 +32,44 @@ const wait = ms => new Promise(r => setTimeout(r, ms));
   console.log('squad code:', code);
 
   await host.waitForSelector('.acard', { timeout: 5000 });
-  await host.evaluate(() => sendMsg({ t: 'grantmarks', n: 400 }));
+  await host.evaluate(() => sendMsg({ t: 'grantmarks', n: 600 }));
   await wait(300);
-  for (const id of ['agent_sova', 'agent_sage']) await host.evaluate(i => sendMsg({ t: 'unlock', id: i }), id);
-  await wait(400);
-  await host.click('.acard:nth-child(3)');            // SIGHT
+  for (const id of ['class_heavy', 'class_scout', 'class_warden', 'class_reaver', 'plating']) {
+    await host.evaluate(i => sendMsg({ t: 'unlock', id: i }), id);
+  }
+  await wait(500);
+  // SCOUT with a gun; the beam ultimate is the one worth photographing
+  await host.evaluate(() => {
+    sendMsg({ t: 'build', b: { cls: 'scout', level: 1, stats: { power: 4, finesse: 14, vitality: 4, guard: 3, tempo: 6 }, perks: ['weakpoint'] } });
+    sendMsg({ t: 'weapon', id: 'classic' });
+  });
   await guest.fill('#codeInput', code);
   await guest.click('#joinForm button');
   await guest.waitForSelector('#screen-lobby.active', { timeout: 5000 });
   await guest.waitForSelector('.acard', { timeout: 5000 });
   await guest.evaluate(() => sendMsg({ t: 'grantmarks', n: 400 }));
   await wait(300);
-  await guest.evaluate(() => sendMsg({ t: 'unlock', id: 'agent_sage' }));
+  await guest.evaluate(() => sendMsg({ t: 'unlock', id: 'class_reaver' }));
   await wait(400);
-  await guest.click('.acard:nth-child(2)');           // WARDEN
-  // give the armoury some marks so the lobby screenshot shows it populated
-  await host.evaluate(() => sendMsg({ t: 'grantmarks', n: 140 }));
-  await wait(400);
-  await host.evaluate(() => sendMsg({ t: 'unlock', id: 'agent_sova' }));
-  await host.evaluate(() => sendMsg({ t: 'unlock', id: 'plating' }));
+  // REAVER with a katana, so the screenshots show the melee path too
+  await guest.evaluate(() => {
+    sendMsg({ t: 'build', b: { cls: 'reaver', level: 1, stats: { power: 12, finesse: 6, vitality: 4, guard: 1, tempo: 7 }, perks: ['cleave'] } });
+    sendMsg({ t: 'weapon', id: 'shortblade' });
+  });
   await wait(500);
   await host.screenshot({ path: 'shot-lobby.png' });
   const armoury = await host.$$eval('.ucard', e => e.length);
   if (armoury < 6) throw new Error('armoury did not render: ' + armoury);
+  const perks = await host.$$eval('.pkcard', e => e.length);
+  if (perks < 20) throw new Error('perk grid did not render: ' + perks);
+  const stats = await host.$$eval('.srow', e => e.length);
+  if (stats !== 5) throw new Error('stat rows did not render: ' + stats);
+  console.log('builder: ' + perks + ' perks, ' + stats + ' stats');
   const marks = await host.textContent('#marksCount');
   console.log('armoury cards:', armoury, '| marks:', marks);
 
   const cards = await host.$$eval('.rcard', e => e.length);
-  if (cards !== 2) throw new Error('roster did not show both agents');
+  if (cards !== 2) throw new Error('roster did not show both runners');
 
   await host.click('#btnStart');
   await host.waitForSelector('#screen-game.active', { timeout: 5000 });
@@ -110,7 +120,14 @@ const wait = ms => new Promise(r => setTimeout(r, ms));
     }
     await wait(350);
   };
-  let guard=0; while ((await host.evaluate(() => S.roomIdx)) < 3) { log('advancing from room', await host.evaluate(()=>S.roomIdx)); await advance(); await takeProtocol(); if(++guard>6) throw new Error('advance guard'); }
+  // four slots to a floor now, so the boss is at index 4 — walk until VERITY
+  // is actually in the room rather than counting doors
+  let guard = 0;
+  while (!(await host.evaluate(() => !!(S.snap && S.snap.boss)))) {
+    log('advancing from room', await host.evaluate(() => S.roomIdx));
+    await advance(); await takeProtocol();
+    if (++guard > 8) throw new Error('never reached the boss');
+  }
   await wait(1400);
 
   const boss = await host.evaluate(() => (S.snap.boss ? { name: S.snap.boss.name, ph: S.snap.boss.ph, r: S.snap.boss.r } : null));
@@ -163,9 +180,9 @@ const wait = ms => new Promise(r => setTimeout(r, ms));
     renderResults({
       won: true, rooms: 14, kills: 212, time: 902,
       players: [
-        { id: 1, name: 'Vex', pfp: null, agent: 'sova', kills: 121, credits: 1400, weapon: 'vandal',
+        { id: 1, name: 'Vex', pfp: null, cls: 'scout', level: 4, look: { body: '#e6b450', trim: '#e6b450', emblem: 2 }, curses: [], kills: 121, credits: 1400, weapon: 'vandal',
           protocols: [{ id: 'crit', n: 3 }, { id: 'rapid', n: 2 }, { id: 'pierce', n: 1 }] },
-        { id: 2, name: 'Kai', pfp: null, agent: 'sage', kills: 91, credits: 900, weapon: 'judge',
+        { id: 2, name: 'Kai', pfp: null, cls: 'reaver', level: 3, look: { body: '#c05ad0', trim: '#e6b450', emblem: 5 }, curses: ['brittle'], kills: 91, credits: 900, weapon: 'katana',
           protocols: [{ id: 'plate', n: 4 }, { id: 'vamp', n: 2 }] },
       ],
     });

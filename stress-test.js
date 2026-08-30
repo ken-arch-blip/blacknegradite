@@ -6,12 +6,14 @@ const WebSocket = require('ws');
 
 const URL = process.env.WSURL || 'ws://localhost:3000';
 const wait = ms => new Promise(r => setTimeout(r, ms));
-const AGENTS = ['jett', 'sage', 'sova', 'phoenix'];
+const CLASSES = ['grunt', 'swift', 'heavy', 'reaver'];
+// two of the four swing steel, so the stress covers both weapon paths
+const WEAPONS = ['classic', 'shortblade', 'classic', 'shortblade'];
 
-function client(name, agent) {
+function client(name, cls, wep) {
   const ws = new WebSocket(URL);
   const c = {
-    ws, name, agent, id: null, code: null, snap: null, room: null, over: null,
+    ws, name, cls, wep, id: null, code: null, snap: null, room: null, over: null,
     bytes: 0, msgs: 0, evs: 0, errors: [], pid: 'stress' + name + Date.now(),
   };
   ws.on('message', d => {
@@ -40,7 +42,7 @@ const check = (label, cond, extra) => {
 
 (async () => {
   const cs = [];
-  for (let i = 0; i < 4; i++) cs.push(client('P' + i, AGENTS[i]));
+  for (let i = 0; i < 4; i++) cs.push(client('P' + i, CLASSES[i], WEAPONS[i]));
   const [a] = cs;
   await a.open;
   a.send({ t: 'create', name: 'P0', pid: a.pid });
@@ -50,14 +52,16 @@ const check = (label, cond, extra) => {
     cs[i].send({ t: 'join', code: a.code, name: 'P' + i, pid: cs[i].pid });
   }
   await wait(300);
-  // agents are unlocked with marks now, so buy them before picking
-  cs.forEach(c => c.send({ t: 'grantmarks', n: 300 }));
+  // classes are unlocked with marks now, so buy them before picking
+  cs.forEach(c => c.send({ t: 'grantmarks', n: 400 }));
   await wait(300);
   for (const c of cs) {
-    for (const id of ['agent_sage', 'agent_sova', 'agent_phoenix']) c.send({ t: 'unlock', id });
+    for (const id of ['class_heavy', 'class_scout', 'class_warden', 'class_reaver']) c.send({ t: 'unlock', id });
   }
   await wait(400);
-  cs.forEach(c => c.send({ t: 'agent', id: c.agent }));
+  cs.forEach(c => c.send({ t: 'build', b: { cls: c.cls, level: 1, stats: {}, perks: [] } }));
+  await wait(250);
+  cs.forEach(c => c.send({ t: 'weapon', id: c.wep }));
   await wait(300);
   check('four clients joined', cs.every(c => c.id), cs.map(c => c.id));
 

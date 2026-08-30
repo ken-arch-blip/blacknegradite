@@ -19,6 +19,9 @@ function show(name) {
 // audio study this was built from was that a hard switch between the calm and
 // combat tracks jolted players out of the game. Every track shares a clock and
 // a key, so a crossfade lands in time and in tune.
+// room kinds where nothing is trying to kill you
+const QUIET_ROOMS = { shop: 1, treasure: 1, forge: 1, rest: 1, curse: 1, vault: 1 };
+
 let musicWant = 'menu';
 function musicState(name, fade) {
   musicWant = name;
@@ -28,7 +31,10 @@ function musicState(name, fade) {
 // ------------------------------------------------------------------ state
 const S = {
   ws: null, id: null, code: null, isHost: false, catalog: null,
-  agent: 'jett',
+  // the character: class, stat sheet, perks, look. Lives in a file the player
+  // keeps, so this is the only copy the client is authoritative about — and
+  // even then the server re-validates it on every push.
+  build: null, pfpImg: null, starter: null,
   profile: { marks: 0, unlocks: {}, runs: 0, wins: 0, bestRoom: 0 },
   players: new Map(),       // roster: name, pfp, img, agent
   ents: new Map(),          // smoothed player render entities
@@ -66,7 +72,6 @@ function camPunch(amount, hold) {
   S.zoomHold = Math.max(S.zoomHold, hold || 0.4);
 }
 
-const AGENT_KEYS = ['jett', 'sage', 'sova', 'phoenix'];
 
 // A profile id, not an account. The server stores what carries over against it.
 function profileId() {
@@ -100,15 +105,21 @@ function loadAvatarFile(file) {
       x.imageSmoothingQuality = 'high';
       x.drawImage(img, (img.width - s) / 2, (img.height - s) / 2, s, s, 0, 0, size, size);
       S.pfpData = c.toDataURL('image/jpeg', 0.78);
-      pctx.clearRect(0, 0, 120, 120);
-      pctx.save(); pctx.beginPath(); pctx.arc(60, 60, 60, 0, TAU); pctx.clip();
-      pctx.drawImage(c, 0, 0, 120, 120); pctx.restore();
-      $('pfpDrop').classList.add('has');
+      const shown = new Image();
+      shown.onload = () => { S.pfpImg = shown; drawLookPreview(); };
+      shown.src = S.pfpData;
+      drawPfpPreview(c);
       sendMsg({ t: 'pfp', data: S.pfpData });
     };
     img.src = reader.result;
   };
   reader.readAsDataURL(file);
+}
+function drawPfpPreview(src) {
+  pctx.clearRect(0, 0, 120, 120);
+  pctx.save(); pctx.beginPath(); pctx.arc(60, 60, 60, 0, TAU); pctx.clip();
+  pctx.drawImage(src, 0, 0, 120, 120); pctx.restore();
+  $('pfpDrop').classList.add('has');
 }
 $('pfpDrop').addEventListener('click', () => $('pfpInput').click());
 $('pfpDrop').addEventListener('keydown', e => { if (e.key === 'Enter' || e.key === ' ') $('pfpInput').click(); });
@@ -145,7 +156,8 @@ $('btnCreate').onclick = () => {
   connect(() => {
     sendMsg({ t: 'create', name: myName(), pid: PID });
     if (S.pfpData) sendMsg({ t: 'pfp', data: S.pfpData });
-    sendMsg({ t: 'agent', id: S.agent });
+    if (S.build) pushBuild();
+    if (S.starter) sendMsg({ t: 'weapon', id: S.starter });
   });
 };
 $('joinForm').onsubmit = e => {
@@ -155,7 +167,8 @@ $('joinForm').onsubmit = e => {
   connect(() => {
     sendMsg({ t: 'join', code, name: myName(), pid: PID });
     if (S.pfpData) sendMsg({ t: 'pfp', data: S.pfpData });
-    sendMsg({ t: 'agent', id: S.agent });
+    if (S.build) pushBuild();
+    if (S.starter) sendMsg({ t: 'weapon', id: S.starter });
   });
 };
 const muteBtn = $('muteBtn');
@@ -219,6 +232,25 @@ window.addEventListener('pointerdown', function startMusic() {
   setTimeout(() => musicState(musicWant, 1.2), 120);
 }, { once: false });
 
+// --- builder controls
+if ($('btnExport')) $('btnExport').onclick = exportCharacter;
+if ($('btnImport')) $('btnImport').onclick = () => $('charInput').click();
+if ($('charInput')) $('charInput').onchange = e => {
+  S.importPending = true;
+  importCharacter(e.target.files[0]);
+  e.target.value = '';
+};
+for (const [id, key] of [['lookBody', 'body'], ['lookTrim', 'trim']]) {
+  const el = $(id);
+  if (!el) continue;
+  el.oninput = () => { S.build.look[key] = el.value; drawLookPreview(); };
+  el.onchange = () => pushBuild();
+}
+if ($('lookEmblem')) $('lookEmblem').onchange = () => {
+  S.build.look.emblem = +$('lookEmblem').value;
+  drawLookPreview(); pushBuild(); Sfx.ui();
+};
+
 $('btnStart').onclick = () => sendMsg({ t: 'start' });
 $('btnAgain').onclick = () => sendMsg({ t: 'again' });
 $('btnCopy').onclick = () => {
@@ -229,11 +261,23 @@ $('btnCopy').onclick = () => {
 
 function handle(m) {
   switch (m.t) {
-    case 'catalog': S.catalog = m; buildAgentGrid(); renderArmoury(); break;
+    case 'catalog': S.catalog = m; buildCreator(); renderArmoury(); renderStarters(); break;
+    case 'build':
+      // the server's word on what the build actually is, after validation
+      S.build = m.b;
+      buildCreator();
+      if (m.warnings && m.warnings.length) {
+        notify(m.warnings.map(esc).join(' · '), 'blood');
+        Sfx.dry();
+      } else if (S.importPending) {
+        notify('Character imported', 'jade');
+        S.importPending = false;
+      }
+      break;
     case 'profile':
       S.profile = m.p;
       renderArmoury();
-      buildAgentGrid();
+      buildCreator();
       if (m.bought) { notify(`<b>${esc(m.bought)}</b> acquired`, 'gold'); Sfx.coin(); }
       if (m.gained) showMarksGain(m.gained);
       break;
@@ -271,9 +315,12 @@ function handle(m) {
       buildFloor();
       $('hudBiome').textContent = biome().name;
       $('bossBar').classList.toggle('hidden', m.kind !== 'boss');
+      if (m.challenge) addFeed(`<b>${esc(m.challenge.name)}</b> — ${esc(m.challenge.blurb)}`, 'gold');
       // A shop is the safe beat between fights, so it gets the calm track and
       // a long fade; the boss track waits until VERITY is actually in the room.
-      musicState(m.kind === 'shop' ? 'shop' : 'combat', m.kind === 'shop' ? 2.4 : 1.8);
+      // the quiet room types share the calm track; anything that can hurt you
+      // gets the combat one, and VERITY takes over when it actually shows up
+      musicState(QUIET_ROOMS[m.kind] ? 'shop' : 'combat', QUIET_ROOMS[m.kind] ? 2.4 : 1.8);
       break;
     case 's':
       applySnapshot(m);
@@ -293,47 +340,337 @@ function handle(m) {
   }
 }
 
-// ---------------------------------------------------------------- lobby UI
-function buildAgentGrid() {
-  const g = $('agentGrid');
+/* ====================================================== CHARACTER BUILDER
+   Class, stats, perks, look. The rule that makes it a builder rather than a
+   menu is scarcity: points are finite and every class caps its stats
+   differently, so you cannot make the same character twice by accident.
+
+   The perk list is deliberately shown *before* the points are spent and greys
+   out what you cannot afford yet. Picking the perk you want and then working
+   backwards to the stats is the loop worth having — it turns allocation into a
+   plan instead of five sliders and a shrug. */
+
+function classLocked(key) {
+  if (!S.catalog) return false;
+  if ((S.catalog.freeClasses || []).includes(key)) return false;
+  const entry = (S.catalog.unlocks || []).find(u => u.kind === 'class' && u.cls === key);
+  if (!entry) return false;
+  return !(S.profile.unlocks && S.profile.unlocks[entry.id]);
+}
+
+function pointBudget() {
+  const r = S.catalog.rules;
+  const trained = (S.profile.unlocks && S.profile.unlocks.training) || 0;
+  return r.startPoints + (S.build.level - 1) * r.perLevel + trained * 2;
+}
+function pointsSpent() {
+  const cls = S.catalog.classes[S.build.cls];
+  return S.catalog.statKeys.reduce((s, k) => s + (S.build.stats[k] - cls.base[k]), 0);
+}
+function perkSlots() {
+  return S.catalog.rules.perkSlots + ((S.profile.unlocks && S.profile.unlocks.perkslot) || 0);
+}
+function statCap(k) {
+  const cls = S.catalog.classes[S.build.cls];
+  return Math.min(S.catalog.rules.statMax, cls.caps[k]);
+}
+
+function pushBuild() {
+  sendMsg({ t: 'build', b: S.build });
+}
+
+function buildCreator() {
+  if (!S.catalog || !S.catalog.classes) return;
+  if (!S.build) S.build = defaultBuildFor(S.catalog.freeClasses[0]);
+  renderClassGrid();
+  renderStats();
+  renderPerks();
+  renderLook();
+}
+
+function defaultBuildFor(clsId) {
+  const cls = S.catalog.classes[clsId];
+  return {
+    cls: clsId, stats: Object.assign({}, cls.base), perks: [],
+    look: { body: cls.color, trim: '#e6b450', emblem: 0 }, level: 1,
+  };
+}
+
+function renderClassGrid() {
+  const g = $('classGrid');
+  if (!g) return;
   g.innerHTML = '';
-  for (const key of AGENT_KEYS) {
-    const a = S.catalog.agents[key];
-    if (!a) continue;
-    const locked = agentLocked(key);
+  for (const key of Object.keys(S.catalog.classes)) {
+    const a = S.catalog.classes[key];
+    const locked = classLocked(key);
     const d = document.createElement('button');
     d.type = 'button';
-    d.className = 'acard' + (key === S.agent ? ' on' : '') + (locked ? ' locked' : '');
+    d.className = 'acard' + (key === S.build.cls ? ' on' : '') + (locked ? ' locked' : '');
     d.style.setProperty('--ac', a.color);
+    // the caps are the pitch, so they are on the card rather than buried
+    const caps = S.catalog.statKeys
+      .map(k => `<span>${S.catalog.stats[k].short} <b>${a.caps[k]}</b></span>`).join('');
     d.innerHTML = `
       <div class="an">${esc(a.name)}</div>
       <div class="ab">${esc(a.blurb)}</div>
-      <div class="arow"><span>HP <b>${a.hp}</b></span><span>Shield <b>${a.shield}</b></span><span>Speed <b>${Math.round(a.speed * 100)}%</b></span></div>
+      <div class="arow caps">${caps}</div>
       <div class="skill-line"><kbd>Q</kbd><span><em>${esc(a.ability.name)}</em> — ${esc(a.ability.blurb)}</span></div>
-      <div class="skill-line"><kbd>F</kbd><span><em>${esc(a.ult.name)}</em> — ${esc(a.ult.blurb)}</span></div>`;
+      <div class="skill-line"><kbd>F</kbd><span><em>${esc(a.ult.name)}</em> — ${esc(a.ult.blurb)}</span></div>
+      <div class="aff">prefers ${a.affinity === 'melee' ? 'blades' : a.affinity === 'gun' ? 'guns' : 'anything'}</div>`;
     d.onclick = () => {
       if (locked) {
-        const entry = (S.catalog.unlocks || []).find(u => u.kind === 'agent' && u.agent === key);
+        const entry = (S.catalog.unlocks || []).find(u => u.kind === 'class' && u.cls === key);
         notify(`${esc(a.name)} is locked — recruit in the armoury for <b>${entry ? entry.costs[0] : '?'}</b> marks`, 'blood');
         Sfx.dry();
         return;
       }
-      S.agent = key;
-      document.querySelectorAll('.acard').forEach(x => x.classList.remove('on'));
-      d.classList.add('on');
-      sendMsg({ t: 'agent', id: key });
+      // switching class resets the sheet: the caps are different, so carrying
+      // the old numbers over would silently produce an illegal build
+      S.build = defaultBuildFor(key);
+      buildCreator();
+      pushBuild();
     };
     g.appendChild(d);
   }
 }
 
-// ------------------------------------------------------------- armoury
-function agentLocked(key) {
-  if (!S.catalog) return false;
-  if (key === (S.catalog.freeAgent || 'jett')) return false;
-  const entry = (S.catalog.unlocks || []).find(u => u.kind === 'agent' && u.agent === key);
-  if (!entry) return false;
-  return !(S.profile.unlocks && S.profile.unlocks[entry.id]);
+function renderStats() {
+  const wrap = $('statList');
+  if (!wrap) return;
+  const cls = S.catalog.classes[S.build.cls];
+  const left = pointBudget() - pointsSpent();
+  $('ptsLeft').textContent = left;
+  $('ptsLeft').classList.toggle('none', left <= 0);
+  $('buildLevel').textContent = S.build.level;
+
+  wrap.innerHTML = '';
+  for (const k of S.catalog.statKeys) {
+    const st = S.catalog.stats[k];
+    const v = S.build.stats[k], base = cls.base[k], cap = statCap(k);
+    const row = document.createElement('div');
+    row.className = 'srow';
+    row.style.setProperty('--sc', st.color);
+    row.innerHTML = `
+      <span class="sname">${st.name}</span>
+      <div class="sbar"><i style="width:${(v / S.catalog.rules.statMax) * 100}%"></i>
+        <u style="left:${(cap / S.catalog.rules.statMax) * 100}%"></u></div>
+      <button class="sbtn" data-d="-1" ${v <= base ? 'disabled' : ''}>−</button>
+      <b class="sval mono">${v}</b>
+      <button class="sbtn" data-d="1" ${(v >= cap || left <= 0) ? 'disabled' : ''}>+</button>
+      <span class="scap mono">/${cap}</span>`;
+    row.querySelectorAll('.sbtn').forEach(b => {
+      b.onclick = () => {
+        const d = +b.dataset.d;
+        const nv = S.build.stats[k] + d;
+        if (nv < base || nv > cap) return;
+        if (d > 0 && pointBudget() - pointsSpent() <= 0) return;
+        S.build.stats[k] = nv;
+        // a stat drop can invalidate a perk you already slotted; say so rather
+        // than letting the server silently strip it later
+        const dropped = S.build.perks.filter(id => !perkMet(id));
+        if (dropped.length) {
+          S.build.perks = S.build.perks.filter(id => perkMet(id));
+          const names = dropped.map(id => S.catalog.perks.find(p => p.id === id).name);
+          notify(`${names.join(', ')} no longer met — unslotted`, 'blood');
+        }
+        renderStats(); renderPerks(); pushBuild();
+        Sfx.ui();
+      };
+    });
+    const t = document.createElement('span');
+    t.className = 'sblurb';
+    t.textContent = st.blurb;
+    row.appendChild(t);
+    wrap.appendChild(row);
+  }
+}
+
+function perkMet(id) {
+  const perk = S.catalog.perks.find(p => p.id === id);
+  if (!perk) return false;
+  return Object.entries(perk.req).every(([k, v]) => S.build.stats[k] >= v);
+}
+
+function renderPerks() {
+  const wrap = $('perkGrid');
+  if (!wrap) return;
+  const slots = perkSlots();
+  $('perkCount').textContent = `${S.build.perks.length}/${slots}`;
+  wrap.innerHTML = '';
+  for (const perk of S.catalog.perks) {
+    const met = perkMet(perk.id);
+    const on = S.build.perks.includes(perk.id);
+    const d = document.createElement('button');
+    d.type = 'button';
+    d.className = 'pkcard t' + perk.tier + (on ? ' on' : '') + (met ? '' : ' unmet');
+    const req = Object.entries(perk.req)
+      .map(([k, v]) => `<span class="${S.build.stats[k] >= v ? 'ok' : ''}">${S.catalog.stats[k].short} ${v}</span>`)
+      .join('');
+    d.innerHTML = `
+      <div class="pkn">${esc(perk.name)}</div>
+      <div class="pkb">${esc(perk.blurb)}</div>
+      <div class="pkr">${req}</div>`;
+    d.onclick = () => {
+      if (on) { S.build.perks = S.build.perks.filter(x => x !== perk.id); }
+      else if (!met) {
+        const need = Object.entries(perk.req).map(([k, v]) => `${v} ${S.catalog.stats[k].name}`).join(' and ');
+        notify(`${esc(perk.name)} needs <b>${esc(need)}</b>`, 'blood');
+        Sfx.dry(); return;
+      } else if (S.build.perks.length >= slots) {
+        notify(`Only <b>${slots}</b> perk slots — drop one first`, 'blood');
+        Sfx.dry(); return;
+      } else S.build.perks.push(perk.id);
+      renderPerks(); pushBuild(); Sfx.ui();
+    };
+    wrap.appendChild(d);
+  }
+}
+
+const EMBLEMS = ['none', 'bar', 'chevron', 'ring', 'cross', 'dot', 'split', 'crown'];
+
+function renderLook() {
+  const b = $('lookBody'), t = $('lookTrim'), e = $('lookEmblem');
+  if (!b) return;
+  b.value = S.build.look.body;
+  t.value = S.build.look.trim;
+  e.innerHTML = EMBLEMS.map((n, i) => `<option value="${i}">${n}</option>`).join('');
+  e.value = String(S.build.look.emblem);
+  drawLookPreview();
+}
+
+function drawLookPreview() {
+  const c = $('lookPreview');
+  if (!c) return;
+  const g = c.getContext('2d');
+  g.clearRect(0, 0, c.width, c.height);
+  const R = 42, cx = c.width / 2, cy = c.height / 2;
+  drawBall(g, cx, cy, R, S.build.look, S.pfpImg || null);
+}
+
+// One place that paints a character ball, used by the preview, the roster and
+// the arena, so the thing you built is the thing you see in the fight.
+function drawBall(g, cx, cy, R, look, img) {
+  g.save();
+  g.beginPath(); g.arc(cx, cy, R, 0, TAU); g.closePath();
+  g.clip();
+  if (img && img.complete && img.naturalWidth) {
+    g.drawImage(img, cx - R, cy - R, R * 2, R * 2);
+  } else {
+    const grd = g.createLinearGradient(cx - R, cy - R, cx + R, cy + R);
+    grd.addColorStop(0, look.body);
+    grd.addColorStop(1, shade(look.body, -0.45));
+    g.fillStyle = grd;
+    g.fillRect(cx - R, cy - R, R * 2, R * 2);
+  }
+  // emblem, painted inside the clip so it always sits on the ball
+  g.globalAlpha = 0.9;
+  g.fillStyle = look.trim;
+  const k = look.emblem | 0;
+  if (k === 1) g.fillRect(cx - R, cy - R * 0.16, R * 2, R * 0.32);
+  else if (k === 2) { g.beginPath(); g.moveTo(cx - R * .6, cy + R * .3); g.lineTo(cx, cy - R * .3); g.lineTo(cx + R * .6, cy + R * .3); g.lineTo(cx + R * .6, cy + R * .62); g.lineTo(cx, cy); g.lineTo(cx - R * .6, cy + R * .62); g.closePath(); g.fill(); }
+  else if (k === 3) { g.lineWidth = R * 0.16; g.strokeStyle = look.trim; g.beginPath(); g.arc(cx, cy, R * 0.55, 0, TAU); g.stroke(); }
+  else if (k === 4) { g.fillRect(cx - R * .12, cy - R * .7, R * .24, R * 1.4); g.fillRect(cx - R * .7, cy - R * .12, R * 1.4, R * .24); }
+  else if (k === 5) { g.beginPath(); g.arc(cx, cy, R * 0.3, 0, TAU); g.fill(); }
+  else if (k === 6) g.fillRect(cx - R, cy, R * 2, R);
+  else if (k === 7) { g.beginPath(); g.moveTo(cx - R * .55, cy + R * .25); g.lineTo(cx - R * .3, cy - R * .35); g.lineTo(cx, cy + R * .05); g.lineTo(cx + R * .3, cy - R * .35); g.lineTo(cx + R * .55, cy + R * .25); g.closePath(); g.fill(); }
+  g.globalAlpha = 1;
+  g.restore();
+  g.lineWidth = Math.max(2, R * 0.09);
+  g.strokeStyle = look.trim;
+  g.beginPath(); g.arc(cx, cy, R, 0, TAU); g.stroke();
+}
+
+function shade(hex, amt) {
+  const n = parseInt(hex.slice(1), 16);
+  const f = v => clamp(Math.round(v + 255 * amt), 0, 255);
+  return `rgb(${f((n >> 16) & 255)},${f((n >> 8) & 255)},${f(n & 255)})`;
+}
+
+/* ------------------------------------------------- character file I/O
+   No account, no database: the character is a file the player keeps. That
+   also means it is a file the player can edit, so the server re-validates
+   everything on import and tells you what it had to change. */
+function exportCharacter() {
+  const data = {
+    format: 'blackmark-character',
+    version: 1,
+    name: myName(),
+    saved: new Date().toISOString(),
+    build: S.build,
+    pfp: S.pfpData || null,
+  };
+  const blob = new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = `${(myName() || 'runner').replace(/[^\w-]/g, '')}.blackmark.json`;
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 4000);
+  notify('Character saved to your downloads', 'gold');
+  Sfx.uiBig();
+}
+
+/* Which family you walk in with. It is a real fork rather than a cosmetic one:
+   a blade has no ammo, closes ground with a lunge, and gets a health bonus for
+   having to be in the room; a gun keeps you out of it. */
+function renderStarters() {
+  const wrap = $('starterRow');
+  if (!wrap || !S.catalog) return;
+  const starters = Object.values(S.catalog.weapons).filter(w => w.tier === 0);
+  if (!S.starter) {
+    const cls = S.catalog.classes[S.build ? S.build.cls : 'grunt'];
+    S.starter = (cls && cls.affinity === 'melee') ? 'shortblade' : 'classic';
+  }
+  wrap.innerHTML = '';
+  for (const w of starters) {
+    const d = document.createElement('button');
+    d.type = 'button';
+    d.className = 'wcard' + (w.id === S.starter ? ' on' : '');
+    const detail = w.kind === 'melee'
+      ? `${w.dmg} dmg · ${w.reach}px reach · ${w.steps.length}-hit combo · no ammo`
+      : `${w.dmg} dmg · ${w.rpm} rpm · ${w.mag} rounds`;
+    d.innerHTML = `
+      <div class="wk">${w.kind === 'melee' ? 'BLADE' : 'GUN'}</div>
+      <div class="wn">${esc(w.name)}</div>
+      <div class="wd">${esc(detail)}</div>
+      <div class="wb">${esc(w.blurb)}</div>`;
+    d.onclick = () => {
+      S.starter = w.id;
+      renderStarters();
+      sendMsg({ t: 'weapon', id: w.id });
+      Sfx.ui();
+    };
+    wrap.appendChild(d);
+  }
+}
+
+function importCharacter(file) {
+  if (!file) return;
+  const r = new FileReader();
+  r.onload = () => {
+    let data;
+    try { data = JSON.parse(r.result); } catch (e) {
+      notify('That file is not a character', 'blood'); Sfx.dry(); return;
+    }
+    if (!data || data.format !== 'blackmark-character' || !data.build) {
+      notify('That file is not a character', 'blood'); Sfx.dry(); return;
+    }
+    S.build = data.build;
+    if (data.name) $('nameInput').value = String(data.name).slice(0, 14);
+    if (data.pfp && typeof data.pfp === 'string' && data.pfp.startsWith('data:image/')) {
+      S.pfpData = data.pfp;
+      const im = new Image();
+      im.onload = () => { S.pfpImg = im; drawPfpPreview(im); drawLookPreview(); };
+      im.src = data.pfp;
+      if (S.ws && S.ws.readyState === 1) sendMsg({ t: 'pfp', data: data.pfp });
+    }
+    // the server has the final say on whether this build is legal
+    pushBuild();
+    Sfx.uiBig();
+  };
+  r.readAsText(file);
 }
 
 function renderArmoury() {
@@ -397,25 +734,28 @@ function renderRoster(m) {
   const wrap = $('roster');
   wrap.innerHTML = '';
   for (const p of m.players) {
-    const a = S.catalog ? S.catalog.agents[p.agent] : null;
+    const a = S.catalog ? S.catalog.classes[p.cls] : null;
+    const look = p.look || { body: a ? a.color : '#e6b450', trim: '#e6b450', emblem: 0 };
     const d = document.createElement('div');
     d.className = 'rcard' + (p.id === m.host ? ' host' : '');
     const ball = document.createElement('div');
     ball.className = 'ball';
     if (p.pfp) ball.style.backgroundImage = `url(${p.pfp})`;
-    else ball.style.background = a ? a.color : '#e6b450';
-    if (a) ball.style.borderColor = a.color;
+    else ball.style.background = look.body;
+    ball.style.borderColor = look.trim;
     d.appendChild(ball);
     const n = document.createElement('div');
     n.className = 'rn'; n.textContent = p.name + (p.id === S.id ? ' (you)' : '');
     d.appendChild(n);
     const t = document.createElement('div');
-    t.className = 'rt'; t.textContent = a ? a.name : 'agent';
+    t.className = 'rt';
+    const W = S.catalog && S.catalog.weapons[p.weapon];
+    t.textContent = (a ? a.name : 'runner') + (W ? ` · ${W.name}` : '');
     if (a) t.style.color = a.color;
     d.appendChild(t);
     wrap.appendChild(d);
   }
-  $('lobbyCount').textContent = `${m.players.length} agent${m.players.length === 1 ? '' : 's'}`;
+  $('lobbyCount').textContent = `${m.players.length} runner${m.players.length === 1 ? '' : 's'}`;
   $('btnStart').style.display = S.isHost ? '' : 'none';
   $('hostNote').style.display = S.isHost ? 'none' : '';
   $('btnAgain').style.display = S.isHost ? '' : 'none';
@@ -430,17 +770,25 @@ function renderResults(m) {
   const list = $('resList');
   list.innerHTML = '';
   m.players.sort((a, b) => b.kills - a.kills).forEach((r, i) => {
-    const a = S.catalog ? S.catalog.agents[r.agent] : null;
-    const protos = r.protocols.map(p => {
+    const a = S.catalog ? S.catalog.classes[r.cls] : null;
+    const look = r.look || { body: a ? a.color : '#e6b450', trim: '#e6b450' };
+    const bits = [];
+    const W = S.catalog && S.catalog.weapons[r.weapon];
+    if (W) bits.push(W.name);
+    for (const p of r.protocols) {
       const info = S.catalog.protocols.find(x => x.id === p.id);
-      return (info ? info.name : p.id) + (p.n > 1 ? ` ×${p.n}` : '');
-    }).join(' · ') || 'no protocols';
+      bits.push((info ? info.name : p.id) + (p.n > 1 ? ` ×${p.n}` : ''));
+    }
+    for (const c of (r.curses || [])) {
+      const info = (S.catalog.curses || []).find(x => x.id === c);
+      if (info) bits.push('✦ ' + info.name);
+    }
     const li = document.createElement('li');
     li.className = 'res-row';
     li.style.animationDelay = (i * 70) + 'ms';
     li.innerHTML = `
-      <span class="res-ball" style="${r.pfp ? `background-image:url(${r.pfp})` : `background:${a ? a.color : '#e6b450'}`};border-color:${a ? a.color : '#2a3040'}"></span>
-      <span class="res-name"><b>${esc(r.name)} · ${a ? esc(a.name) : ''}</b><span>${esc(protos)}</span></span>
+      <span class="res-ball" style="${r.pfp ? `background-image:url(${r.pfp})` : `background:${look.body}`};border-color:${look.trim}"></span>
+      <span class="res-name"><b>${esc(r.name)} · ${a ? esc(a.name) : ''} L${r.level || 1}</b><span>${esc(bits.join(' · ') || 'nothing to show for it')}</span></span>
       <span class="res-val">${r.kills}</span>`;
     list.appendChild(li);
   });
@@ -464,7 +812,7 @@ function applySnapshot(m) {
   // enemies
   const eseen = new Set();
   for (const a of m.es) {
-    const [eid, type, x, y, ang, hp, mhp, flash, mark, spawn] = a;
+    const [eid, type, x, y, ang, hp, mhp, flash, mark, spawn, elite] = a;
     eseen.add(eid);
     let e = S.enemies.get(eid);
     if (!e) { e = { rx: x, ry: y, rang: ang, lx: x, ly: y, flip: false, moving: false }; S.enemies.set(eid, e); }
@@ -473,7 +821,7 @@ function applySnapshot(m) {
     e.moving = Math.hypot(dx, dy) > 1.1;
     if (dx < -0.6) e.flip = true; else if (dx > 0.6) e.flip = false;
     e.lx = x; e.ly = y;
-    Object.assign(e, { eid, type, x, y, ang, hp, mhp, flash, mark, spawn });
+    Object.assign(e, { eid, type, x, y, ang, hp, mhp, flash, mark, spawn, elite });
     S.enemies.set(eid, e);
   }
   for (const id of [...S.enemies.keys()]) if (!eseen.has(id)) S.enemies.delete(id);
@@ -504,13 +852,46 @@ function applySnapshot(m) {
 function updateHUD(m) {
   const me = m.me;
   const my = m.ps.find(p => p.id === S.id);
-  const agent = S.catalog && my ? S.catalog.agents[my.ag] : null;
+  const agent = S.catalog && my ? S.catalog.classes[my.cl] : null;
   if (agent) document.documentElement.style.setProperty('--ac', agent.color);
 
   $('hudRoom').textContent = `${m.idx + 1}/${m.tot}`;
   $('runProgress').style.width = ((m.idx / Math.max(1, m.tot - 1)) * 100) + '%';
   $('hudWave').classList.toggle('hidden', !(m.wv && m.wv[1] && m.ph === 'fight' && !m.boss));
   if (m.wv) $('hudWaveN').textContent = `${m.wv[0]}/${m.wv[1]}`;
+
+  // what kind of room this is, said plainly, because the door promised it
+  const rk = S.catalog && S.catalog.rooms[m.kd];
+  const rl = $('hudRoomKind');
+  if (rl && rk) {
+    rl.textContent = rk.name;
+    rl.style.color = rk.color;
+  }
+
+  // run inventory: keys, forge tokens and any curses taken
+  const inv = $('hudInv');
+  if (inv) {
+    const bits = [];
+    if (me.ky) bits.push(`<span class="ivk">🗝 ${me.ky}</span>`);
+    if (me.tk) bits.push(`<span class="ivt">⚒ ${me.tk}</span>`);
+    for (const c of (me.cz || [])) {
+      const info = (S.catalog.curses || []).find(x => x.id === c);
+      if (info) bits.push(`<span class="ivc" title="${esc(info.cost)} / ${esc(info.gain)}">✦ ${esc(info.name)}</span>`);
+    }
+    inv.innerHTML = bits.join('');
+    inv.classList.toggle('hidden', !bits.length);
+  }
+
+  // the challenge rule and its clock
+  const ch = $('hudChal');
+  if (ch) {
+    if (m.ch) {
+      ch.classList.remove('hidden');
+      ch.classList.toggle('failed', !!m.ch[3]);
+      $('chalName').textContent = m.ch[1];
+      $('chalTime').textContent = m.ch[2] ? m.ch[2].toFixed(1) + 's' : '';
+    } else ch.classList.add('hidden');
+  }
 
   if (my) {
     $('hpFill').style.width = clamp((my.hp / my.mhp) * 100, 0, 100) + '%';
@@ -544,16 +925,28 @@ function updateHUD(m) {
   skillWasReady.ult = ultReady;
   $('skillUlt').classList.toggle('ready', ultReady);
 
-  // weapon
+  // weapon. A blade has no magazine, so that whole readout is replaced with
+  // the thing a blade user actually needs to see: where they are in the combo.
   const w = S.catalog && my ? S.catalog.weapons[my.w] : null;
+  const melee = !!(w && w.kind === 'melee');
   $('wepName').textContent = w ? w.name : '—';
-  $('ammoNow').textContent = me.ammo;
-  $('ammoMag').textContent = '/' + me.mag;
-  $('ammoNow').parentElement.classList.toggle('low', me.ammo <= Math.max(1, me.mag * 0.25));
-  $('magFill').style.width = clamp((me.ammo / Math.max(1, me.mag)) * 100, 0, 100) + '%';
-  const rl = me.rl > 0;
-  $('reloadWrap').classList.toggle('hidden', !rl);
-  if (rl && w) $('reloadFill').style.width = (100 * (1 - me.rl / (w.reload))) + '%';
+  $('wepPlate').classList.toggle('melee', melee);
+  if (melee) {
+    const steps = w.steps ? w.steps.length : 1;
+    $('ammoNow').textContent = Math.min(steps, (my.ss || 0) + 1);
+    $('ammoMag').textContent = '/' + steps;
+    $('ammoNow').parentElement.classList.remove('low');
+    $('magFill').style.width = (((my.ss || 0) + 1) / steps * 100) + '%';
+    $('reloadWrap').classList.add('hidden');
+  } else {
+    $('ammoNow').textContent = me.ammo;
+    $('ammoMag').textContent = '/' + me.mag;
+    $('ammoNow').parentElement.classList.toggle('low', me.ammo <= Math.max(1, me.mag * 0.25));
+    $('magFill').style.width = clamp((me.ammo / Math.max(1, me.mag)) * 100, 0, 100) + '%';
+    const rl = me.rl > 0;
+    $('reloadWrap').classList.toggle('hidden', !rl);
+    if (rl && w) $('reloadFill').style.width = (100 * (1 - me.rl / (w.reload))) + '%';
+  }
   $('hudCredits').textContent = me.cr;
 
   // boss bar
@@ -647,7 +1040,45 @@ function onEvent(m) {
       break;
     case 'reload': if (m.id === S.id) Sfx.reload(); break;
     case 'reloaded': if (m.id === S.id) Sfx.reloaded(); break;
-    case 'ability': abilityFx(m); Sfx.ability(m.agent); break;
+    case 'ability': abilityFx(m); Sfx.ability(m.cls); break;
+
+    // --- melee. The swing itself is drawn from the snapshot, so these are
+    // only the moments of contact.
+    case 'swing': Sfx.swing(m.w); break;
+    case 'melee':
+      burst(m.x, m.y, m.c ? '#ffd484' : '#e8f0ff', m.c ? 14 : 8, m.c ? 200 : 140);
+      Sfx.hit(m.c);
+      hitstop(m.c ? 0.06 : 0.038);
+      break;
+    case 'shock':
+      S.shake = Math.max(S.shake, 12);
+      addRing(m.x, m.y, 20, Math.max(24, m.r), 0.42, '#ffd484');
+      Sfx.slam();
+      hitstop(0.07, 0.25);
+      break;
+
+    // --- the new room types
+    case 'forged':
+      addFeed(`<b>${esc(m.name)}</b>`, 'gold');
+      Sfx.forge();
+      break;
+    case 'cursed':
+      addFeed(`<b>${esc(m.name)}</b> — ${esc(m.cost)} / ${esc(m.gain)}`, 'violet');
+      Sfx.curse();
+      camPunch(1.05, 0.5);
+      break;
+    case 'chalfail': addFeed('challenge <b>failed</b>', 'blood'); Sfx.dry(); break;
+    case 'block':
+      if (m.id === S.id) { burst(m.x, m.y, '#5aa9ff', 10, 130); Sfx.block(); }
+      break;
+    case 'refuse':
+      S.shake = Math.max(S.shake, 18);
+      burst(m.x, m.y, '#ffd93b', 40, 240);
+      addRing(m.x, m.y, 14, 200, 0.6, '#ffd93b');
+      addFeed(`<b>${esc(m.name)}</b> refused to die`, 'gold');
+      Sfx.bossPhase();
+      hitstop(0.14, 0);
+      break;
     case 'ult':
       addFeed(`<b>${esc(m.name)}</b>`, 'violet');
       Sfx.ult();
@@ -700,10 +1131,10 @@ function addRing(x, y, r, max, dur, color) {
 }
 
 function abilityFx(m) {
-  const colors = { jett: '#5aa9ff', sage: '#3fd6a8', sova: '#8b7bf0', phoenix: '#ff8a5c' };
-  const c = colors[m.agent] || '#fff';
+  const cls = S.catalog && S.catalog.classes[m.cls];
+  const c = cls ? cls.color : '#fff';
   burst(m.x, m.y, c, 22, 200);
-  addRing(m.x, m.y, 12, m.agent === 'sova' ? 520 : 200, 0.55, c);
+  addRing(m.x, m.y, 12, m.cls === 'scout' ? 520 : m.cls === 'heavy' ? 190 : 200, 0.55, c);
 }
 
 function addFeed(html, cls) {
@@ -1358,7 +1789,8 @@ function draw() {
   // portals + shop
   if (S.snap) {
     for (const [x, y, kind] of S.snap.po) drawPortal(x, y, kind);
-    if (S.phase === 'shop') for (const s of S.snap.sh) drawShopItem(s);
+    if (S.phase === 'shop' || S.phase === 'forge') for (const s of S.snap.sh) drawShopItem(s);
+    if (S.phase === 'curse') drawCurseSigils();
   }
 
   // rings (shockwaves)
@@ -1371,6 +1803,9 @@ function draw() {
     ctx.beginPath(); ctx.arc(ring.x, ring.y, rad, 0, TAU); ctx.stroke();
   }
   ctx.globalAlpha = 1;
+
+  // room dressing — the pixel-art furniture that says what room this is
+  if (!DBG.skip.dressing) drawDressing(A);
 
   // enemies
   if (!DBG.skip.enemies) for (const e of S.enemies.values()) drawEnemy(e);
@@ -1650,7 +2085,7 @@ function drawDoors(A) {
   for (const dx of A.doors) {
     const kind = open.get(dx);
     const isOpen = kind !== undefined;
-    const info = PORTAL_INFO[kind] || PORTAL_INFO.none;
+    const info = portalInfo(kind);
     const W = 48, T = 34;
 
     ctx.save();
@@ -1816,19 +2251,45 @@ function drawPickup(type, x, y, wep) {
     ctx.restore();
     return;
   }
-  if (type === 'heal') {
-    ctx.fillStyle = 'rgba(63,214,168,.22)';
-    ctx.beginPath(); ctx.arc(0, 0, 20, 0, TAU); ctx.fill();
-    ctx.fillStyle = '#3fd6a8';
-    ctx.fillRect(-9, -3, 18, 6); ctx.fillRect(-3, -9, 6, 18);
-  } else if (type === 'weapon') {
-    ctx.fillStyle = 'rgba(230,180,80,.2)';
-    ctx.beginPath(); ctx.arc(0, 0, 26, 0, TAU); ctx.fill();
-    ctx.fillStyle = '#e6b450';
-    ctx.fillRect(-14, -3, 26, 6); ctx.fillRect(-6, -1, 6, 10);
-    ctx.font = '700 9px "Space Grotesk"'; ctx.textAlign = 'center';
-    ctx.fillStyle = '#ffd484';
-    ctx.fillText((S.catalog.weapons[wep] || { name: '' }).name.toUpperCase(), 0, 26);
+  // Rarity is carried by the glow colour, so a legendary on the floor is
+  // visible from across the room without reading its label.
+  const DROP_ART = {
+    heal:     { c: '#3fd6a8', prop: 'potion_red',  label: '' },
+    shield:   { c: '#5aa9ff', prop: 'potion_blue', label: '' },
+    credit:   { c: '#e6b450', prop: 'coin',        label: '' },
+    key:      { c: '#5aa9ff', prop: 'key',         label: 'VAULT KEY' },
+    token:    { c: '#e6b450', prop: 'ingot',       label: 'FORGE TOKEN' },
+    protocol: { c: '#a44fd0', prop: 'chest_shut',  label: 'PROTOCOL' },
+    shard:    { c: '#a44fd0', prop: 'goblet',      label: '' },
+    weapon:   { c: '#e6b450', prop: 'sword',       label: '' },
+  };
+  const art = DROP_ART[type];
+  if (art) {
+    const g = ctx.createRadialGradient(0, 0, 2, 0, 0, 28);
+    g.addColorStop(0, art.c + '66'); g.addColorStop(1, art.c + '00');
+    ctx.fillStyle = g; ctx.beginPath(); ctx.arc(0, 0, 28, 0, TAU); ctx.fill();
+    // a weapon on the floor shows the weapon, not a generic box
+    let drew = false;
+    if (type === 'weapon' && Weapons.has(wep)) {
+      drew = Weapons.drawIcon(ctx, wep, 0, 0, 42, -0.5);
+    }
+    if (!drew) {
+      ctx.imageSmoothingEnabled = false;
+      drew = Props.draw(ctx, art.prop, 0, 0, 2);
+      ctx.imageSmoothingEnabled = true;
+    }
+    if (!drew) {
+      ctx.fillStyle = art.c;
+      ctx.beginPath(); ctx.arc(0, 0, 9, 0, TAU); ctx.fill();
+    }
+    let label = art.label;
+    if (type === 'weapon') label = ((S.catalog.weapons[wep] || { name: '' }).name || '').toUpperCase();
+    if (type === 'shard') label = ((S.catalog.stats[wep] || { short: 'STAT' }).short) + ' +1';
+    if (label) {
+      ctx.font = '700 9px "Space Grotesk"'; ctx.textAlign = 'center';
+      ctx.fillStyle = '#000'; ctx.fillText(label, 0, 27);
+      ctx.fillStyle = art.c; ctx.fillText(label, 0, 26);
+    }
   } else {
     ctx.fillStyle = '#e6b450';
     ctx.beginPath(); ctx.arc(0, 0, 7, 0, TAU); ctx.fill();
@@ -1836,15 +2297,76 @@ function drawPickup(type, x, y, wep) {
   ctx.restore();
 }
 
-const PORTAL_INFO = {
-  protocol: { c: '#e6b450', label: 'PROTOCOL' },
-  credits: { c: '#ffd484', label: 'CREDITS' },
-  heal: { c: '#3fd6a8', label: 'REPAIR' },
-  weapon: { c: '#5aa9ff', label: 'WEAPON' },
-  none: { c: '#3fd6a8', label: 'EXIT' },
-};
+/* A door's colour and icon are the whole contract. You should be able to pick
+   one without reading a word — the label underneath is a confirmation, not the
+   information. Colours come from the server's room table so the two can never
+   drift apart. */
+const PORTAL_FALLBACK = { c: '#3fd6a8', label: 'EXIT', icon: 'door' };
+function portalInfo(kind) {
+  const r = S.catalog && S.catalog.rooms && S.catalog.rooms[kind];
+  if (!r) return PORTAL_FALLBACK;
+  return { c: r.color, label: r.name.toUpperCase(), icon: r.icon, blurb: r.blurb };
+}
+
+// Room icons, drawn as paths so they stay crisp at any zoom and never need a
+// sprite sheet lookup mid-frame.
+function drawRoomIcon(g, icon, s) {
+  g.lineWidth = 2 / s;
+  g.lineJoin = 'round';
+  g.lineCap = 'round';
+  switch (icon) {
+    case 'swords':
+      g.beginPath(); g.moveTo(-7, 7); g.lineTo(6, -7); g.moveTo(7, 7); g.lineTo(-6, -7); g.stroke();
+      break;
+    case 'skull':
+      g.beginPath(); g.arc(0, -2, 6.5, Math.PI, 0); g.lineTo(6.5, 3); g.lineTo(-6.5, 3); g.closePath(); g.stroke();
+      g.beginPath(); g.arc(-3, -1, 1.6, 0, TAU); g.arc(3, -1, 1.6, 0, TAU); g.fill();
+      g.beginPath(); g.moveTo(-4, 3); g.lineTo(-4, 7); g.moveTo(0, 3); g.lineTo(0, 7); g.moveTo(4, 3); g.lineTo(4, 7); g.stroke();
+      break;
+    case 'chest':
+      g.beginPath(); g.rect(-8, -2, 16, 9); g.stroke();
+      g.beginPath(); g.arc(0, -2, 8, Math.PI, 0); g.stroke();
+      g.beginPath(); g.rect(-1.6, 0, 3.2, 4); g.fill();
+      break;
+    case 'coin':
+      g.beginPath(); g.arc(0, 0, 7, 0, TAU); g.stroke();
+      g.beginPath(); g.moveTo(0, -4); g.lineTo(0, 4); g.moveTo(-2.5, -1.5); g.lineTo(2.5, 1.5); g.stroke();
+      break;
+    case 'anvil':
+      g.beginPath(); g.moveTo(-8, -3); g.lineTo(8, -3); g.lineTo(5, 2); g.lineTo(2, 2); g.lineTo(2, 6); g.lineTo(-3, 6); g.lineTo(-3, 2); g.lineTo(-6, 2); g.closePath(); g.stroke();
+      break;
+    case 'horn':
+      g.beginPath(); g.moveTo(-7, 6); g.quadraticCurveTo(-8, -5, -2, -6); g.moveTo(7, 6); g.quadraticCurveTo(8, -5, 2, -6); g.stroke();
+      break;
+    case 'flame':
+      g.beginPath(); g.moveTo(0, -8); g.quadraticCurveTo(6, -2, 4, 3); g.quadraticCurveTo(3, 7, 0, 7);
+      g.quadraticCurveTo(-3, 7, -4, 3); g.quadraticCurveTo(-6, -2, 0, -8); g.stroke();
+      break;
+    case 'flag':
+      g.beginPath(); g.moveTo(-4, 8); g.lineTo(-4, -8); g.lineTo(7, -4); g.lineTo(-4, 0); g.stroke();
+      break;
+    case 'web':
+      g.beginPath();
+      for (let i = 0; i < 5; i++) { const a = -Math.PI + i * (Math.PI / 4); g.moveTo(0, 0); g.lineTo(Math.cos(a) * 8, Math.sin(a) * 8); }
+      g.stroke();
+      g.beginPath(); g.arc(0, 0, 4, Math.PI, TAU); g.stroke();
+      g.beginPath(); g.arc(0, 0, 7.5, Math.PI, TAU); g.stroke();
+      break;
+    case 'key':
+      g.beginPath(); g.arc(-4, 0, 3.4, 0, TAU); g.stroke();
+      g.beginPath(); g.moveTo(-1, 0); g.lineTo(8, 0); g.moveTo(5, 0); g.lineTo(5, 4); g.moveTo(8, 0); g.lineTo(8, 3.5); g.stroke();
+      break;
+    case 'eye':
+      g.beginPath(); g.moveTo(-9, 0); g.quadraticCurveTo(0, -7, 9, 0); g.quadraticCurveTo(0, 7, -9, 0); g.stroke();
+      g.beginPath(); g.arc(0, 0, 2.6, 0, TAU); g.fill();
+      break;
+    default:
+      g.beginPath(); g.rect(-6, -7, 12, 14); g.stroke();
+  }
+}
+
 function drawPortal(x, y, kind) {
-  const info = PORTAL_INFO[kind] || PORTAL_INFO.none;
+  const info = portalInfo(kind);
   const pulse = .5 + .5 * Math.sin(S.t * 3 + x * .01);
   ctx.save(); ctx.translate(x, y);
   const g = ctx.createRadialGradient(0, 0, 4, 0, 0, 62);
@@ -1854,29 +2376,108 @@ function drawPortal(x, y, kind) {
   ctx.setLineDash([14, 10]); ctx.lineDashOffset = -S.t * 30;
   ctx.beginPath(); ctx.arc(0, 0, 42 + pulse * 3, 0, TAU); ctx.stroke();
   ctx.setLineDash([]);
+
+  // the icon sits in the mouth of the door, above the label
+  ctx.save();
+  ctx.translate(0, 4);
+  ctx.scale(1.5, 1.5);
+  ctx.strokeStyle = info.c;
+  ctx.fillStyle = info.c;
+  ctx.shadowColor = info.c; ctx.shadowBlur = 10;
+  drawRoomIcon(ctx, info.icon, 1.5);
+  ctx.restore();
+
   ctx.font = '700 12px "Space Grotesk"'; ctx.textAlign = 'center';
   ctx.fillStyle = '#000'; ctx.fillText(info.label, 0, -56);
   ctx.fillStyle = info.c; ctx.fillText(info.label, 0, -57);
   ctx.restore();
 }
 
+/* The furniture that tells you what room you walked into. It is placed by the
+   server so every client sees the same anvil in the same spot, and every piece
+   falls back to a plain marker if the sprite sheet is missing — the room type
+   still has to read without art. */
+const ANIMATED_PROPS = { torch: 1, brazier: 1, candlelit: 1 };
+function drawDressing(A) {
+  if (!A.dressing || !A.dressing.length) return;
+  ctx.imageSmoothingEnabled = false;
+  for (const d of A.dressing) {
+    // a soft contact shadow so nothing looks like a sticker on the floor
+    ctx.fillStyle = 'rgba(0,0,0,.34)';
+    ctx.beginPath();
+    ctx.ellipse(d.x, d.y + 8 * d.s, 8 * d.s, 3.4 * d.s, 0, 0, TAU);
+    ctx.fill();
+    let drew;
+    if (ANIMATED_PROPS[d.k]) drew = Props.drawAnim(ctx, d.k, d.x, d.y, d.s, S.t + d.x * 0.01);
+    else drew = Props.draw(ctx, d.k, d.x, d.y, d.s);
+    if (!drew) {
+      // no sheet: a small plate so the room still has a focal point
+      ctx.strokeStyle = 'rgba(230,180,80,.5)';
+      ctx.lineWidth = 2;
+      ctx.strokeRect(d.x - 8 * d.s, d.y - 8 * d.s, 16 * d.s, 16 * d.s);
+    }
+  }
+  ctx.imageSmoothingEnabled = true;
+}
+
+// The two sigils in a Curse room: what it costs and what it gives, on the
+// floor, so the decision is made by looking rather than by guessing.
+function drawCurseSigils() {
+  if (!S.snap || !S.snap.cu) return;
+  for (const [x, y, id, name, cost, gain] of S.snap.cu) {
+    const pulse = .5 + .5 * Math.sin(S.t * 2.4 + x * .01);
+    ctx.save(); ctx.translate(x, y);
+    const g = ctx.createRadialGradient(0, 0, 4, 0, 0, 70);
+    g.addColorStop(0, 'rgba(164,79,208,.55)'); g.addColorStop(1, 'rgba(164,79,208,0)');
+    ctx.fillStyle = g; ctx.beginPath(); ctx.arc(0, 0, 70, 0, TAU); ctx.fill();
+    ctx.strokeStyle = '#a44fd0'; ctx.lineWidth = 2.5;
+    ctx.setLineDash([10, 8]); ctx.lineDashOffset = S.t * 20;
+    ctx.beginPath(); ctx.arc(0, 0, 44 + pulse * 3, 0, TAU); ctx.stroke();
+    ctx.setLineDash([]);
+    ctx.textAlign = 'center';
+    ctx.font = '700 13px "Space Grotesk"';
+    ctx.fillStyle = '#000'; ctx.fillText(name.toUpperCase(), 0, -59);
+    ctx.fillStyle = '#d99bf0'; ctx.fillText(name.toUpperCase(), 0, -60);
+    ctx.font = '600 11px "Space Grotesk"';
+    ctx.fillStyle = '#ff8a8a'; ctx.fillText(cost, 0, 62);
+    ctx.fillStyle = '#8ef0c0'; ctx.fillText(gain, 0, 76);
+    ctx.font = '700 10px "JetBrains Mono"';
+    ctx.fillStyle = 'rgba(255,255,255,.6)'; ctx.fillText('E', 0, 5);
+    ctx.restore();
+  }
+}
+
+/* A stall. The plate is sized to its own label rather than a fixed width —
+   "Plate Carrier" and "Temper" are very different lengths and a card that
+   clips its own name is worse than no name at all. */
 function drawShopItem(s) {
   const [i, x, y, kind, name, cost, sold, blurb] = s;
+  const label = sold ? 'SOLD' : name.toUpperCase();
   ctx.save(); ctx.translate(x, y);
-  ctx.fillStyle = 'rgba(0,0,0,.5)';
-  ctx.beginPath(); ctx.ellipse(0, 16, 40, 16, 0, 0, TAU); ctx.fill();
-  const c = sold ? '#3a4457' : '#e6b450';
-  ctx.strokeStyle = c; ctx.lineWidth = 2;
-  ctx.fillStyle = sold ? 'rgba(30,34,44,.7)' : 'rgba(60,48,20,.6)';
-  ctx.beginPath(); ctx.roundRect(-34, -34, 68, 52, 8); ctx.fill(); ctx.stroke();
   ctx.textAlign = 'center';
-  ctx.font = '700 11px "Space Grotesk"';
+  ctx.font = '700 11px "Space Grotesk", sans-serif';
+  const halfW = Math.max(38, ctx.measureText(label).width / 2 + 12);
+
+  ctx.fillStyle = 'rgba(0,0,0,.5)';
+  ctx.beginPath(); ctx.ellipse(0, 18, halfW * 0.9, 15, 0, 0, TAU); ctx.fill();
+  const c = sold ? '#3a4457' : (kind === 'affix' || kind === 'temper') ? '#ff8a5c' : '#e6b450';
+  ctx.strokeStyle = c; ctx.lineWidth = 2;
+  ctx.fillStyle = sold ? 'rgba(30,34,44,.7)' : 'rgba(60,48,20,.62)';
+  ctx.beginPath(); ctx.roundRect(-halfW, -38, halfW * 2, 58, 8); ctx.fill(); ctx.stroke();
+
+  // a weapon stall shows the weapon
+  if (!sold && kind === 'weapon') {
+    const wid = s[8] || null;
+    if (wid && Weapons.has(wid)) Weapons.drawIcon(ctx, wid, 0, 6, Math.min(halfW * 1.5, 62), -0.35);
+  }
+
+  ctx.font = '700 11px "Space Grotesk", sans-serif';
   ctx.fillStyle = sold ? '#5b6479' : '#ffd484';
-  ctx.fillText(sold ? 'SOLD' : name.toUpperCase(), 0, -12);
+  ctx.fillText(label, 0, -20);
   if (!sold) {
-    ctx.font = '700 13px "JetBrains Mono"';
-    ctx.fillStyle = '#e6b450';
-    ctx.fillText(cost + ' cr', 0, 8);
+    ctx.font = '700 13px "JetBrains Mono", monospace';
+    ctx.fillStyle = c;
+    ctx.fillText(cost > 0 ? cost + ' cr' : 'token', 0, 13);
   }
   ctx.restore();
 }
@@ -1962,11 +2563,13 @@ const ENEMY_ART = {
   grunt: { c: '#c05a5a', r: 15 }, rusher: { c: '#e0703c', r: 13 },
   spitter: { c: '#9c5ac0', r: 18 }, drone: { c: '#4fa3c7', r: 12 },
   brute: { c: '#b8863c', r: 26 }, grin: { c: '#ffd93b', r: 15 },
+  wisp: { c: '#6fd6ff', r: 12 }, cultist: { c: '#a44fd0', r: 17 },
+  revenant: { c: '#d0c8b0', r: 20 },
 };
 
 function drawEnemy(e) {
   const art = ENEMY_ART[e.type] || ENEMY_ART.grunt;
-  const R = art.r;
+  const R = art.r * (e.elite ? 1.5 : 1);
   ctx.save();
   ctx.translate(e.rx, e.ry);
 
@@ -1987,9 +2590,49 @@ function drawEnemy(e) {
 
   const flash = e.flash > 0;
 
+  // an elite wears a crown and a ring so it is obvious which one the room was
+  // named after, from anywhere on screen
+  if (e.elite) {
+    ctx.strokeStyle = `rgba(226,72,63,${.45 + .25 * Math.sin(S.t * 3)})`;
+    ctx.lineWidth = 2.5;
+    ctx.beginPath(); ctx.arc(0, 0, R + 12, 0, TAU); ctx.stroke();
+    ctx.fillStyle = '#e2483f';
+    ctx.beginPath();
+    const cy = -R - 22, cw = R * 0.8;
+    ctx.moveTo(-cw, cy + 8); ctx.lineTo(-cw * .55, cy - 2); ctx.lineTo(0, cy + 5);
+    ctx.lineTo(cw * .55, cy - 2); ctx.lineTo(cw, cy + 8);
+    ctx.closePath(); ctx.fill();
+  }
+
+  // ---- Pixel Poem characters, for the archetypes the 0x72 set has no art for
+  const pp = window.ENEMY_SPRITE && ENEMY_SPRITE[e.type] && ENEMY_SPRITE[e.type].pp;
+  if (pp && Props.hasChar(pp)) {
+    const spec = ENEMY_SPRITE[e.type];
+    const h = spec.h * (e.elite ? 1.5 : 1);
+    ctx.imageSmoothingEnabled = false;
+    Props.drawChar(ctx, pp, 0, h * (0.5 - spec.foot), h, e.flip, S.t + e.eid * 0.2);
+    if (flash) {
+      ctx.save();
+      ctx.globalCompositeOperation = 'lighter';
+      ctx.globalAlpha = Math.min(1, e.flash) * 0.8;
+      Props.drawChar(ctx, pp, 0, h * (0.5 - spec.foot), h, e.flip, S.t + e.eid * 0.2);
+      ctx.restore();
+    }
+    ctx.imageSmoothingEnabled = true;
+    if (e.hp < e.mhp) {
+      const bw = R * 2.1;
+      ctx.fillStyle = 'rgba(0,0,0,.65)';
+      ctx.fillRect(-bw / 2, -h * spec.foot - 8, bw, 4);
+      ctx.fillStyle = e.elite ? '#e2483f' : '#e2483f';
+      ctx.fillRect(-bw / 2, -h * spec.foot - 8, bw * (e.hp / e.mhp), 4);
+    }
+    ctx.restore();
+    return;
+  }
+
   // ---- real sprite path
   const spec = window.ENEMY_SPRITE && ENEMY_SPRITE[e.type];
-  if (useAtlas() && spec) {
+  if (useAtlas() && spec && spec.set) {
     ctx.imageSmoothingEnabled = false;
     const name = Atlas.frame(spec.set, e.moving, S.t + e.eid * 0.13, spec.anim);
     const drew = Atlas.drawSprite(ctx, name, 0, 0, spec.h, e.flip, spec.foot);
@@ -2247,13 +2890,62 @@ function drawVerity(b, r) {
   ctx.restore();
 }
 
+/* The swing, drawn in its three phases so a fight can be read rather than
+   guessed at. Wind-up is a thin outline of where the arc is about to be —
+   the telegraph. The active frames are a bright filled sweep. Recovery is a
+   fading ghost of what just happened. Getting these visually distinct is what
+   lets a player learn the timing instead of mashing. */
+function drawSwing(e) {
+  const W = S.catalog && S.catalog.weapons[e.w];
+  if (!W || W.kind !== 'melee') return;
+  const reach = W.reach + 17;
+  const half = W.arc / 2;
+  const a0 = e.sa - half, a1 = e.sa + half;
+  ctx.save();
+  ctx.translate(e.rx, e.ry);
+
+  if (e.sw === 1) {                       // wind-up: where it is going to land
+    ctx.strokeStyle = 'rgba(255,255,255,.30)';
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.moveTo(0, 0);
+    ctx.arc(0, 0, reach, a0, a1);
+    ctx.closePath();
+    ctx.stroke();
+  } else if (e.sw === 2) {                // the arc is live
+    const g = ctx.createRadialGradient(0, 0, 8, 0, 0, reach);
+    g.addColorStop(0, 'rgba(255,255,255,.06)');
+    g.addColorStop(0.72, 'rgba(220,236,255,.34)');
+    g.addColorStop(1, 'rgba(255,255,255,.85)');
+    ctx.fillStyle = g;
+    ctx.beginPath();
+    ctx.moveTo(0, 0);
+    ctx.arc(0, 0, reach, a0, a1);
+    ctx.closePath();
+    ctx.fill();
+    ctx.strokeStyle = 'rgba(255,255,255,.95)';
+    ctx.lineWidth = 2.5;
+    ctx.beginPath(); ctx.arc(0, 0, reach, a0, a1); ctx.stroke();
+  } else {                                // recovery: the after-image
+    ctx.strokeStyle = 'rgba(200,220,255,.22)';
+    ctx.lineWidth = 4;
+    ctx.beginPath(); ctx.arc(0, 0, reach * 0.94, a0, a1); ctx.stroke();
+  }
+  ctx.restore();
+}
+
 // ---------------------------------------------------------------- agents
 function drawAgent(e) {
   const info = S.players.get(e.id) || { name: '?' };
-  const agent = S.catalog ? S.catalog.agents[e.ag] : null;
-  const color = agent ? agent.color : '#e6b450';
+  const cls = S.catalog ? S.catalog.classes[e.cl] : null;
+  const look = info.look || { body: cls ? cls.color : '#e6b450', trim: '#e6b450', emblem: 0 };
+  const color = look.trim || (cls ? cls.color : '#e6b450');
   const R = 17;
   const isMe = e.id === S.id;
+
+  // the swing arc goes down before the body so the blade reads as coming from
+  // behind the character rather than being pasted over it
+  if (e.sw) drawSwing(e);
 
   ctx.save();
   ctx.translate(e.rx, e.ry);
@@ -2290,12 +2982,26 @@ function drawAgent(e) {
     ctx.drawImage(info.img, -R, -R, R * 2, R * 2);
   } else {
     const g = ctx.createLinearGradient(-R, -R, R, R);
-    g.addColorStop(0, color); g.addColorStop(1, '#0d0f14');
+    g.addColorStop(0, look.body); g.addColorStop(1, '#0d0f14');
     ctx.fillStyle = g; ctx.fillRect(-R, -R, R * 2, R * 2);
     ctx.fillStyle = 'rgba(0,0,0,.5)';
     ctx.font = '700 15px "Space Grotesk"'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
     ctx.fillText((info.name || '?')[0].toUpperCase(), 0, 1);
     ctx.textBaseline = 'alphabetic';
+  }
+  // the emblem the player chose, painted inside the same clip as the photo so
+  // it reads as part of the ball rather than a badge floating over it
+  if (look.emblem) {
+    ctx.globalAlpha = .85;
+    ctx.fillStyle = look.trim;
+    const k = look.emblem | 0;
+    if (k === 1) ctx.fillRect(-R, -R * .16, R * 2, R * .32);
+    else if (k === 5) { ctx.beginPath(); ctx.arc(0, 0, R * .3, 0, TAU); ctx.fill(); }
+    else if (k === 6) ctx.fillRect(-R, 0, R * 2, R);
+    else if (k === 4) { ctx.fillRect(-R * .12, -R * .7, R * .24, R * 1.4); ctx.fillRect(-R * .7, -R * .12, R * 1.4, R * .24); }
+    else if (k === 3) { ctx.lineWidth = R * .16; ctx.strokeStyle = look.trim; ctx.beginPath(); ctx.arc(0, 0, R * .55, 0, TAU); ctx.stroke(); }
+    else { ctx.beginPath(); ctx.moveTo(-R * .6, R * .3); ctx.lineTo(0, -R * .3); ctx.lineTo(R * .6, R * .3); ctx.lineTo(R * .6, R * .62); ctx.lineTo(0, 0); ctx.lineTo(-R * .6, R * .62); ctx.closePath(); ctx.fill(); }
+    ctx.globalAlpha = 1;
   }
   const sg = ctx.createRadialGradient(-R * .4, -R * .5, 1, 0, 0, R * 1.5);
   sg.addColorStop(0, 'rgba(255,255,255,.22)');
@@ -2319,14 +3025,40 @@ function drawAgent(e) {
     ctx.beginPath(); ctx.arc(0, 0, R + 6, 0, TAU); ctx.stroke();
   }
 
-  // gun barrel
-  ctx.save();
-  ctx.rotate(e.rang);
-  ctx.fillStyle = '#c9d2e2';
-  ctx.fillRect(R - 3, -3, 16, 6);
-  ctx.fillStyle = '#8e97ab';
-  ctx.fillRect(R + 8, -2, 5, 4);
-  ctx.restore();
+  // what you are holding, in the hand. A gun is a barrel; a blade is a blade,
+  // and it is long enough to read its reach before you commit to a swing.
+  const W = S.catalog ? S.catalog.weapons[e.w] : null;
+  if (W && W.kind === 'melee') {
+    // The blade swings with the arm: during a swing it rakes across the arc,
+    // the rest of the time it rests off to the side. Drawing it at the aim
+    // angle the whole time makes every character look like a turret.
+    const len = clamp(W.reach * 0.62, 20, 62);
+    let ang = e.rang;
+    let rest = 0;
+    if (e.sw === 1) rest = -W.arc * 0.55;                    // wound back
+    else if (e.sw === 2) rest = W.arc * 0.35;                // mid-follow-through
+    else if (e.sw === 3) rest = W.arc * 0.5;                 // recovery
+    else rest = -0.5;                                        // idle, held low
+    const flip = (e.ss || 0) % 2 === 1;                      // alternate the swing side
+    ang += flip ? -rest : rest;
+    if (!Weapons.drawHeld(ctx, W.id, Math.cos(ang) * (R - 3), Math.sin(ang) * (R - 3), ang, len, flip)) {
+      ctx.save();
+      ctx.rotate(ang);
+      ctx.strokeStyle = '#cfd8e8';
+      ctx.lineWidth = W.dmg > 55 ? 6 : W.reach > 140 ? 2.5 : 4;
+      ctx.lineCap = 'round';
+      ctx.beginPath(); ctx.moveTo(R - 2, 0); ctx.lineTo(R + len, 0); ctx.stroke();
+      ctx.restore();
+    }
+  } else {
+    ctx.save();
+    ctx.rotate(e.rang);
+    ctx.fillStyle = '#c9d2e2';
+    ctx.fillRect(R - 3, -3, 16, 6);
+    ctx.fillStyle = '#8e97ab';
+    ctx.fillRect(R + 8, -2, 5, 4);
+    ctx.restore();
+  }
 
   // shield arc
   if (e.sh > 0) {
@@ -2383,5 +3115,17 @@ if (window.Atlas) {
   Atlas.load().then(ok => {
     console.log(ok ? 'tileset loaded' : 'no tileset at public/assets/tileset.png - using code art');
     if (ok && S.arena) buildFloor();
+  });
+}
+// The Pixel Poem props and characters are optional the same way: every room
+// type still reads without them, they just look better with them.
+if (window.Props) {
+  Props.load().then(ok => {
+    if (!ok) console.log('no props at public/assets/props.png - using code art');
+  });
+}
+if (window.Weapons) {
+  Weapons.load().then(ok => {
+    if (!ok) console.log('no weapon art at public/assets/weapons.png - using code art');
   });
 }

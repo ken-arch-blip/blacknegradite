@@ -99,6 +99,17 @@ const ENEMY_SPRITE = {
   drone: { set: 'imp', anim: true, h: 34, foot: 0.55 },
   spitter: { set: 'necromancer', anim: false, h: 50, foot: 0.62 },
   brute: { set: 'ogre', anim: true, h: 86, foot: 0.60 },
+  // the new archetypes wear the Pixel Poem characters; `pp` means "look this
+  // one up in the second atlas rather than the 0x72 one"
+  wisp: { pp: 'flame', h: 34, foot: 0.55 },
+  cultist: { pp: 'cultist_a', h: 46, foot: 0.62 },
+  revenant: { pp: 'bones_c', h: 52, foot: 0.62 },
+};
+
+// Which Pixel Poem character each class wears in the lobby preview.
+const CLASS_SPRITE = {
+  grunt: 'bones_a', swift: 'scout', heavy: 'bones_c',
+  scout: 'ranger', warden: 'elder', reaver: 'cultist_a',
 };
 
 const FLOORS = ['floor_1', 'floor_2', 'floor_3', 'floor_4', 'floor_5', 'floor_6', 'floor_7', 'floor_8'];
@@ -143,7 +154,111 @@ const Atlas = {
   },
 };
 
+/* ---------------------------------------------------------------------------
+   The second atlas: props and characters recovered from the Pixel Poem dungeon
+   pack. Two sheets, both 16px cells, both optional — every caller checks first
+   and the code art still stands in if they are missing.
+   ------------------------------------------------------------------------ */
+const Props = {
+  img: null, chars: null, ready: false, charsReady: false,
+  load() {
+    const one = (src, key, flag) => new Promise(resolve => {
+      const im = new Image();
+      im.onload = () => { Props[key] = im; Props[flag] = true; resolve(true); };
+      im.onerror = () => resolve(false);
+      im.src = src;
+    });
+    return Promise.all([
+      one('assets/props.png', 'img', 'ready'),
+      one('assets/chars.png', 'chars', 'charsReady'),
+    ]).then(r => r[0] || r[1]);
+  },
+  // draw a 16x16 prop centred on (x, y) at scale s
+  draw(ctx, name, x, y, s) {
+    if (!Props.ready || !window.PP) return false;
+    const c = PP.props[name];
+    if (!c) return false;
+    const w = 16 * s;
+    ctx.drawImage(Props.img, c[0], c[1], 16, 16, Math.round(x - w / 2), Math.round(y - w / 2), w, w);
+    return true;
+  },
+  // an animated prop: torch0..3, brazier0..3, candlelit0..3
+  drawAnim(ctx, base, x, y, s, t) {
+    return Props.draw(ctx, base + (Math.floor(t * 6) % 4), x, y, s);
+  },
+  drawChar(ctx, name, x, y, height, flip, t) {
+    if (!Props.charsReady || !window.PP) return false;
+    const f = Math.floor((t || 0) * 4) % 2;
+    const c = PP.chars[name + f] || PP.chars[name + '0'];
+    if (!c) return false;
+    const s = height / 16;
+    const w = 16 * s;
+    ctx.save();
+    ctx.translate(x, y);
+    if (flip) ctx.scale(-1, 1);
+    ctx.drawImage(Props.chars, c[0], c[1], 16, 16, -w / 2, -height / 2, w, height);
+    ctx.restore();
+    return true;
+  },
+  has(name) { return Props.ready && window.PP && !!PP.props[name]; },
+  hasChar(name) { return Props.charsReady && window.PP && !!PP.chars[name + '0']; },
+};
+
+/* ---------------------------------------------------------------------------
+   Weapon art. The sprites are drawn side-on with the grip at the left, so a
+   held weapon is just the sprite rotated about the hand — which is why every
+   entry carries a `grip` fraction rather than being centred. Getting that
+   pivot right is the difference between a sword being held and a sword being
+   glued to a circle.
+   ------------------------------------------------------------------------ */
+const Weapons = {
+  img: null, ready: false,
+  load() {
+    return new Promise(resolve => {
+      const im = new Image();
+      im.onload = () => { Weapons.img = im; Weapons.ready = true; resolve(true); };
+      im.onerror = () => resolve(false);
+      im.src = 'assets/weapons.png';
+    });
+  },
+  has(id) { return Weapons.ready && window.WEP_ART && !!WEP_ART[id]; },
+  // draw held: (x, y) is the hand, `ang` the aim, `len` the on-screen length
+  drawHeld(ctx, id, x, y, ang, len, flipY) {
+    if (!Weapons.has(id)) return false;
+    const a = WEP_ART[id];
+    const s = len / a.w;
+    ctx.save();
+    ctx.translate(x, y);
+    ctx.rotate(ang);
+    if (flipY) ctx.scale(1, -1);
+    ctx.imageSmoothingEnabled = false;
+    ctx.drawImage(Weapons.img, a.x, a.y, a.w, a.h,
+      -a.w * s * a.grip, -a.h * s / 2, a.w * s, a.h * s);
+    ctx.imageSmoothingEnabled = true;
+    ctx.restore();
+    return true;
+  },
+  // draw flat, centred, for the floor and the shop
+  drawIcon(ctx, id, x, y, len, ang) {
+    if (!Weapons.has(id)) return false;
+    const a = WEP_ART[id];
+    const s = len / a.w;
+    ctx.save();
+    ctx.translate(x, y);
+    if (ang) ctx.rotate(ang);
+    ctx.imageSmoothingEnabled = false;
+    ctx.drawImage(Weapons.img, a.x, a.y, a.w, a.h,
+      -a.w * s / 2, -a.h * s / 2, a.w * s, a.h * s);
+    ctx.imageSmoothingEnabled = true;
+    ctx.restore();
+    return true;
+  },
+};
+window.Weapons = Weapons;
+
 window.Atlas = Atlas;
+window.Props = Props;
 window.ATLAS_TILES = T;
 window.ENEMY_SPRITE = ENEMY_SPRITE;
+window.CLASS_SPRITE = CLASS_SPRITE;
 window.ATLAS_FLOORS = FLOORS;

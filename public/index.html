@@ -7,7 +7,7 @@
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@400;500;700&family=JetBrains+Mono:wght@400;700&display=swap" rel="stylesheet">
-<link rel="stylesheet" href="style.css?v=3">
+<link rel="stylesheet" href="style.css?v=4">
 <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'><circle cx='16' cy='16' r='13' fill='%23ffd93b'/><circle cx='11' cy='13' r='2' fill='%23161008'/><circle cx='21' cy='13' r='2' fill='%23161008'/><path d='M10 19a6 6 0 0 0 12 0' stroke='%23161008' stroke-width='2' fill='none' stroke-linecap='round'/></svg>">
 </head>
 <body>
@@ -101,28 +101,67 @@
     <p class="micro" id="profileLine" style="margin:0 0 12px">Marks are paid for every room you clear, win or lose.</p>
     <div class="armoury" id="armoury"></div>
 
-    <div class="panel-label" style="margin-top:26px">Pick your agent</div>
-    <div class="agents" id="agentGrid"></div>
+    <!-- ================================================ CHARACTER BUILDER -->
+    <div class="build-head">
+      <div class="panel-label" style="margin:0">Build your runner</div>
+      <div class="build-io">
+        <button type="button" class="lnk" id="btnExport">Save character to file</button>
+        <button type="button" class="lnk" id="btnImport">Load character…</button>
+        <input type="file" id="charInput" accept=".json,application/json" hidden>
+      </div>
+    </div>
+
+    <div class="panel-label sub">1 — Class</div>
+    <div class="agents" id="classGrid"></div>
+
+    <div class="build-cols">
+      <div class="build-col">
+        <div class="panel-label sub">2 — Attributes
+          <span class="pts">Level <b class="mono" id="buildLevel">1</b> · <b class="mono" id="ptsLeft">8</b> points left</span>
+        </div>
+        <div class="stat-list" id="statList"></div>
+      </div>
+
+      <div class="build-col narrow">
+        <div class="panel-label sub">4 — Look</div>
+        <div class="look-row">
+          <canvas id="lookPreview" width="120" height="120"></canvas>
+          <div class="look-fields">
+            <label>Body <input type="color" id="lookBody" value="#b8863c"></label>
+            <label>Trim <input type="color" id="lookTrim" value="#e6b450"></label>
+            <label>Mark <select id="lookEmblem"></select></label>
+            <p class="micro">Your uploaded photo covers the body colour. The trim and mark always show.</p>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <div class="panel-label sub">3 — Perks <span class="pts"><b class="mono" id="perkCount">0/4</b> slots</span></div>
+    <p class="micro" style="margin:0 0 10px">Each perk needs a minimum attribute. Pick what you want first, then spend points to reach it.</p>
+    <div class="perk-grid" id="perkGrid"></div>
+
+    <div class="panel-label sub">5 — Starting weapon</div>
+    <div class="starter-row" id="starterRow"></div>
 
     <div class="panel-label" style="margin-top:26px">Squad</div>
     <div class="roster" id="roster"></div>
 
     <div class="rules">
       <div class="rule">
-        <h3>The run</h3>
-        <p>Fourteen rooms. Doors stay shut until the room is empty. Clear it, then pick which door you walk through — each one promises a different reward.</p>
+        <h3>The doors</h3>
+        <p>Every door is a different room type and says so — colour and icon. Elite, Treasure, Supply, Forge, Curse, Rest, Challenge, Ambush, Vault. You only get to take one.</p>
       </div>
       <div class="rule">
-        <h3>Shield, then health</h3>
-        <p>Shield soaks damage first and grows back after a few quiet seconds. Health does not. Med kits and Warden are how you get it back.</p>
+        <h3>Blades and guns</h3>
+        <p>One primary slot. A blade has no ammo, swings in an arc with a three-hit combo, lunges to close ground and carries more health. A gun keeps you out of reach.</p>
       </div>
       <div class="rule">
-        <h3>Protocols</h3>
-        <p>Pick one of three upgrades every time a door offers them. They stack all run and reset when it ends. That's the whole game.</p>
+        <h3>Caps, not sliders</h3>
+        <p>Every class caps every attribute differently. A GRUNT will never be fast and a REAVER will never be armoured. That is the choice the builder is asking you to make.</p>
       </div>
       <div class="rule">
-        <h3>VERITY</h3>
-        <p>Every fourth room. A very large, very yellow, very happy sphere. It gets happier as its health drops.</p>
+        <h3>Your character is a file</h3>
+        <p>No accounts. Save the build to your downloads and load it back next session — on any machine. Marks and unlocks stay with this browser.</p>
       </div>
     </div>
   </div>
@@ -137,12 +176,17 @@
     <div class="hud-run">
       <div class="run-plate">
         <span class="rp-biome" id="hudBiome">THE VAULT</span>
-        <span class="rp-room mono" id="hudRoom">1/14</span>
+        <span class="rp-room mono" id="hudRoom">1/15</span>
         <div class="rp-track"><i id="runProgress"></i></div>
+        <span class="rp-kind" id="hudRoomKind">Contested</span>
       </div>
       <div class="wave-plate" id="hudWave">
         <span class="wp-dot"></span><span class="lbl">wave</span><span class="mono" id="hudWaveN">1/2</span>
       </div>
+      <div class="chal-plate hidden" id="hudChal">
+        <span class="lbl" id="chalName">Challenge</span><span class="mono" id="chalTime"></span>
+      </div>
+      <div class="inv-plate hidden" id="hudInv"></div>
     </div>
 
     <div id="bossBar" class="hidden">
@@ -177,7 +221,7 @@
     <!-- bottom right: weapon + credits -->
     <div class="hud-right">
       <div class="credit-chip"><span class="lbl">cr</span><b class="mono" id="hudCredits">0</b></div>
-      <div class="weapon-plate">
+      <div class="weapon-plate" id="wepPlate">
         <span class="wname" id="wepName">Classic</span>
         <div class="ammo"><b class="mono" id="ammoNow">12</b><span class="mono" id="ammoMag">/12</span></div>
         <div class="magbar"><i id="magFill"></i></div>
@@ -247,8 +291,10 @@
   </div>
 </div>
 
-<script src="atlas.js?v=3"></script>
-<script src="audio.js?v=3"></script>
-<script src="client.js?v=3"></script>
+<script src="pixelpoem.js?v=4"></script>
+<script src="weapons_art.js?v=4"></script>
+<script src="atlas.js?v=4"></script>
+<script src="audio.js?v=4"></script>
+<script src="client.js?v=4"></script>
 </body>
 </html>
