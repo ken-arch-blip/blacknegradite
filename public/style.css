@@ -618,3 +618,24 @@ kbd{font-family:var(--mono);font-size:10px;letter-spacing:.1em;text-transform:up
 .res-val{font-family:var(--mono);font-size:19px;font-weight:700;color:var(--gold)}
 .res-wrap .btn{max-width:280px;margin:0 auto}
 #againNote{text-align:center;margin-top:10px}
+
+
+/* -------------------------------------------------- parry tile + dialogue */
+.skill.parry{--sc:#8ec5ff}
+.skill.parry .key{background:rgba(90,169,255,.18);color:#8ec5ff;border-color:rgba(90,169,255,.4)}
+.skill.parry.ready{border-color:#8ec5ff;box-shadow:0 0 26px -8px #8ec5ff}
+.skill.parry.ready .sk-name{color:#8ec5ff}
+
+/* A line from someone standing in the room. It fades on its own — a box you
+   have to dismiss is a box that gets in the way of the thing chasing you. */
+#talkBox{
+  position:absolute;left:50%;bottom:132px;transform:translateX(-50%);
+  max-width:min(620px,70vw);pointer-events:none;
+  background:rgba(9,11,16,.92);border:1px solid rgba(255,255,255,.14);
+  border-left:2px solid var(--gold);padding:11px 18px;
+  clip-path:polygon(0 0,calc(100% - 12px) 0,100% 12px,100% 100%,12px 100%,0 calc(100% - 12px));
+  animation:talkIn .18s ease-out both;
+}
+#talkBox b{display:block;font-size:9px;letter-spacing:.24em;color:var(--gold);margin-bottom:4px}
+#talkBox span{font-size:13px;color:var(--fg);line-height:1.45}
+@keyframes talkIn{from{opacity:0;transform:translateX(-50%) translateY(8px)}to{opacity:1;transform:translateX(-50%)}}

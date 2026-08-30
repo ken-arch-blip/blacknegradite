@@ -1,16 +1,28 @@
 # BLACKMARK
 
-A co-op top-down roguelite for the browser. Build a character, pick a blade or a gun, and choose which door you walk through. Up to four players, ball avatars with your own uploaded face, fifteen rooms across three floors, and a very large yellow sphere that will not stop smiling.
+A co-op top-down roguelite for the browser. Build a character, pick a blade or a gun, and walk into a dungeon that was generated for you this morning. Up to four players, ball avatars with your own uploaded face, three floors of connected rooms and corridors, and a very large yellow sphere that will not stop smiling.
 
 ## The loop
 
-Soul Knight's shape, one room at a time:
+Soul Knight's shape, on a floor you can walk around:
 
-1. **Clear the room.** Doors stay shut until every enemy is dead. Enemies arrive in waves.
-2. **Pick a door.** Two or three doors open in the top wall, each one a different **room type** — colour and icon, no reading required. Whoever walks into one starts a three-second countdown and the whole squad moves.
-3. **Repeat.** Every fifth room is **VERITY**.
+1. **A floor is a map.** Seven or eight rooms joined by corridors, generated fresh, three or four thousand pixels across. You can see the whole layout on the minimap from the moment you arrive — which room is a Shop, which is the Vault, where the boss is sitting — so routing is a decision rather than a guess.
+2. **Walking into a fight starts it.** Step properly inside an uncleared combat room and its doors slam shut behind you. Kill everything and they open for good; a room you have cleared stays cleared, so backtracking for the chest you left is free.
+3. **The boss holds the stairs.** Put VERITY down and the way to the next floor opens in its room. Three floors, then the run is over.
 
-Four rooms then a boss, three times over. Die and the run resets — protocols, weapons, credits, curses, all of it. **Marks** are the exception: they are paid for every room you clear, win or lose, and they buy permanent unlocks in the armoury.
+An arrow at the edge of the screen points at whatever you have not done yet — the boss while it lives, the stairs once it doesn't — so nobody stands still reading a map.
+
+Die and the run resets — protocols, weapons, credits, curses, all of it. **Marks** are the exception: they are paid for every room you clear, win or lose, and they buy permanent unlocks in the armoury.
+
+### The parry
+
+**Space**, or right mouse. A short window in front of you that catches what is coming at it.
+
+- **Perfect** — the first 110ms. The shot goes back the way it came, 2.2× harder and now yours, aimed at whatever is nearest. You get a third of a second of invulnerability and the cooldown is refunded, so a clean read costs nothing at all. An enemy that walks into it is thrown 520px and stunned for a second.
+- **Late** — the back half of the window. The shot is eaten and you take nothing, but nothing comes back and you pay the full cooldown. You lived; that is all.
+- **Missed** — nothing to catch. A third of a second of recovery and a one-second cooldown, which against an enemy that two-shots you is usually the hit.
+
+Reflected rounds become player bullets with player crit rules, so a parried volley can kill the thing that fired it. That is the whole fantasy, and it is why enemies telegraph: every shooter plants itself and draws an aim line before firing, and every charger flashes before it commits. The tell is the invitation.
 
 ### Shield, then health
 
@@ -20,11 +32,11 @@ Straight from Soul Knight's armour rule: **shield soaks damage first and regener
 
 At zero health you're **downed**, not out. A teammate stands next to you for three seconds and you're back at 45%. Bleed out for 28 seconds with nobody coming and you're out of the run. Everyone down at once ends it.
 
-## The doors
+## The rooms
 
-Every door is a promise about what is behind it, and you only get to take one. That is the whole structure of a run: not what you find, but what you give up to find it.
+Every room announces itself on the minimap by colour and icon before you walk to it, and the furniture inside says the same thing again from the doorway. You cannot visit all of them — a floor holds seven or eight of a possible eleven — so the routing is the decision: not what you find, but what you walk past to find it.
 
-| door | colour | what is behind it |
+| room | colour | what is in it |
 |---|---|---|
 | **Contested** | pale | Enemies. Clear it to move on. |
 | **Elite** | red | One of them is six times the size. It always drops loot. |
@@ -37,7 +49,7 @@ Every door is a promise about what is behind it, and you only get to take one. T
 | **Ambush** | dark red | It says TREASURE on the way in. It is not, until you survive it — then it pays like a vault. |
 | **Vault** | blue | Locked. Needs a key found elsewhere on the floor. Best loot in the game. |
 
-The Vault door is never offered unless someone in the squad is carrying a key, because a locked door you cannot open is a punishment for reading the UI.
+A Vault's chests stay shut without a key, and the game says so rather than saying nothing. Keys come from Supply stalls and high-tier drops.
 
 ## Building a character
 
@@ -147,13 +159,27 @@ A big yellow ball with a smiley face, exactly as ordered. Three phases, and it g
 
 Its eyes track the nearest player. It blinks. It squashes when it hits a wall. Adding a second boss is one entry in `spawnBoss` plus a draw function — the phase machine is generic.
 
-## The environment
+## The world
 
-Three biomes, one per floor: **THE VAULT** (cold concrete, steel crates, blue strip lights), **OVERGROWTH** (moss, roots, bones, green light), **THE FURNACE** (iron, glowing floor seams, ash, orange light). Each room is generated fresh with structural cover, ruined blocks, crate clusters, prop dressing that runs along the architecture rather than scattering, wall lamps that cast real light cones, drifting dust, and doors cut into the top wall that visibly unlock when the room clears.
+A floor is generated in `world.js` and it is one connected place, not a chain of boxes.
 
-On top of that, every room type is **dressed** — a gold chest and candles for Treasure, an anvil and braziers for the Forge, shelves and crates for Supply, a barred gate for the Vault, a horned sigil and cobwebs for a Curse. The furniture is placed by the server so every client sees the same anvil in the same spot, and it is deliberately laid out above and below the band where the interactive stalls sit, because a prop underneath something you have to stand on is just clutter you walk through. Quiet room types also forbid cover blocks across their middle: a block landing on a sigil's label makes the room unreadable, and hoping the roll misses is not a plan.
+Rooms are chosen by a random walk over a 4×3 grid of cells, sized inside their cell, then joined: a minimum spanning tree so everything is reachable, plus about a third again in extra edges between neighbours so the map has loops and is not a corridor with rooms hanging off it. Corridors are L-shaped and three tiles wide. All of it is rasterised into a tile grid and the solid tiles are merged back into a handful of rectangles — a whole floor comes out as roughly thirty of them, which is why collision is still the same cheap rectangle test it always was.
 
-The whole room fits on screen at once, the way Soul Knight reads.
+Doors are not recorded while carving, because a corridor that bends clips a corner and leaves the door in the wrong place. They are read back off the finished geometry instead: walk the ring one tile outside each room and group the contiguous floor runs. A shut door is appended to the wall list the physics already reads, so sealing a room needs no new code anywhere in the simulation.
+
+Three biomes, one per floor: **THE VAULT** (cold concrete, steel crates, blue strip lights), **OVERGROWTH** (moss, roots, bones, green light), **THE FURNACE** (iron, glowing floor seams, ash, orange light). Wall lamps cast real light cones, each room carries its own pool of light, and dust drifts in a window that follows the camera rather than existing across the whole floor.
+
+Every room type is **dressed** — a gold chest and candles for Treasure, an anvil and braziers for the Forge, shelves and crates for Supply, a barred gate for the Vault, a horned sigil and cobwebs for a Curse. The furniture is placed by the server so every client sees the same anvil in the same spot.
+
+### Things you can touch
+
+**E** is one verb: use the thing you are standing next to. It means something different everywhere, and it always takes the *nearest* thing rather than the first in some list, because in a tight room a smith can stand closer to you than his own anvil.
+
+- **Chests.** Gold ones in Treasure, locked pairs in a Vault, plain ones scattered in ordinary fight rooms, and one in an Ambush that is the trap. Tier decides how much falls out.
+- **People.** A quartermaster in the start room, a merchant at the shop, a smith at the forge, an oracle by the fire, and wanderers who turn up anywhere and hand over a weapon or a protocol once before they run out of things to say.
+- **Stalls and sigils.** Same as before, but they now belong to a room rather than to a phase, so a shop three rooms away can never be bought from by accident.
+
+The camera follows you and clamps hard at the world's edge, so you never pan into black. The minimap top-right is the whole floor from the start, Soul Knight style: room shapes, kinds, which are cleared, which is live, and where you are.
 
 ## Art assets
 
@@ -226,16 +252,22 @@ Two browser windows: one creates a squad, the other joins with the four-characte
 All suites boot the server themselves:
 
 ```bash
-node run-tests.js           # rules over raw websockets: agent stats, firing,
-                            # reloads, abilities, room clearing, doors,
-                            # protocols, all three VERITY phases, shop, credits
+node run-tests.js           # rules over raw websockets: character validation,
+                            # floor generation, walking into rooms and sealing
+                            # them, firing, reloads, abilities, all three parry
+                            # outcomes, every room type, VERITY, the stairs
+node run-smoke.js           # one quick end-to-end poke: build a floor, walk in,
+                            # get shot at, parry it, open a chest, talk to an NPC
 node run-visual.js          # two headless browsers through the whole flow,
-                            # writes shot-*.png of the lobby, a fight, VERITY
-node run-stress.js          # four clients spamming abilities and fire; asserts
-                            # the server survives and measures bandwidth
+                            # writes shot-*.png of the lobby, a sealed room, a
+                            # parry, a chest, an NPC and VERITY
+node run-stress.js          # four clients spamming abilities and fire while
+                            # marching across a floor; measures bandwidth
 node run-browser-stress.js  # ability-ring regression, frozen-loop detection,
-                            # and a bullet-flood frame-rate test
-node run-polish.js          # hit stop, camera punch, music crossfades, mixer
+                            # a bullet-flood frame-rate test, and worst-frame
+                            # timing while crossing a whole floor
+node run-polish.js          # hit stop, camera punch and clamp, music
+                            # crossfades, mixer
 node run-rooms.js           # screenshots every room type: shot-room-*.png
 node run-profile.js         # bisects frame cost by disabling each draw stage
 ```
@@ -246,6 +278,8 @@ node run-profile.js         # bisects frame cost by disabling each draw stage
 
 Every **effect** is synthesised at runtime with WebAudio — no files, no extra requests, nothing to 404. `public/audio.js` builds each one from oscillators and filtered noise: gunfire has a different character per weapon, hits and crits are distinct, VERITY has its own low roar and phase-change hit, and the UI has click and confirm tones. Sounds are throttled per type and voice-capped so a held Odin can't turn into a wall of noise.
 
+The melee and the parry get their own family, because a blade that lands silently doesn't feel like it landed. A hit is weighted by what you're swinging — a greataxe thuds low and long, a shortblade is a bright short crack — with a separate brighter layer on a crit. The parry has three sounds for its three outcomes: a soft rising *shing* when the window opens, a bright ringing snap with a pitched-up tail on a perfect catch, and a duller thud when you were late. A blade slicing a bullet out of the air has its own short hiss, an enemy planting an aim line ticks, and a chest opening gets a wooden knock and a small chime.
+
 The mix runs on three buses — `sfx` and `music` into a `master`, and the master through one compressor so a bullet-hell plus a boss track can't clip. Browsers block audio until the first gesture, so the context is created lazily on the first click or keypress. Mute with the button top-right or the **M** key; the choice is remembered. If a machine has no audio device the whole thing fails silently and the game plays on.
 
 ### Music
@@ -255,7 +289,7 @@ Four tracks, four states:
 | Track | Where | What it is |
 |---|---|---|
 | `menu` | menu, lobby, results | *Time Flies* — the quietest, sparsest, darkest of the four |
-| `shop` | supply, forge, rest, treasure, curse, vault | *Unrecord* — bright and atmospheric, safe but not comfortable |
+| `shop` | start, supply, forge, rest, treasure, curse, vault — and corridors between fights | *Unrecord* — bright and atmospheric, safe but not comfortable |
 | `combat` | fight, elite, challenge, ambush | *The Sicko Gecko* — the busiest and most driving |
 | `boss` | once VERITY is actually in the room | *MW FUP — Chaotic Boss* — the loudest and harshest |
 
@@ -275,9 +309,9 @@ Three layers on top of the hits, none of which touch the simulation — the serv
 
 **Hit stop.** A few frames of frozen picture on impact, which is where weight comes from. The loop keeps running and the server keeps simulating; only interpolation stops advancing, then catches up on its own. 42ms on a kill, 55ms on a crit, 70ms on a slam, 110ms on a phase change, 240ms when VERITY dies. There is a 120ms cooldown between freezes and a 260ms ceiling, because the failure mode here is a busy room chaining freezes into permanent slow motion — `run-polish.js` fires sixty kills back to back and asserts time still advances normally.
 
-**Camera punch.** The base framing is still "the whole room fits", which is what makes this read like Soul Knight, so the punch rides on top of it: up to 1.13× on a boss death, 1.09× on the entrance, 1.03× when you take a hit. It goes in fast and comes out slower — a punch that snaps back reads as a glitch. The pan is clamped to exactly the slack the zoom created, so at 1× it collapses to the old framing and the room edge can never leave the frame. When there is slack, the camera leans ~130px toward where you're aiming.
+**Camera punch.** The camera follows you across the floor at a zoom wide enough to hold a room, leans about 120px toward where you're aiming, and punches in on big beats: up to 1.13× on a boss death, 1.09× on the entrance, 1.03× when you take a hit. It goes in fast and comes out slower — a punch that snaps back reads as a glitch.
 
-The zoom deliberately does **not** re-bake the floor and wall layers. Those are pre-scaled once per room at the base zoom and blitted; the punch is applied as a blit scale instead, so zooming costs one scaled `drawImage` rather than re-rasterising two room-sized surfaces every frame. At 1× the blit is sized off the bitmap, so it stays an exact 1:1 copy and nothing is resampled while nothing is happening.
+The camera position is clamped against the world's edges, and — this is the part that bit once — the clamp is applied to where the camera *is*, not only to where it is heading. Coming out of a punch the safe box grows back faster than the follow lerp can, and one frame of that is a strip of black along the edge of the map. `run-polish.js` fires a boss entrance and asserts across ninety frames that the view rectangle never leaves the world.
 
 **Everything at once.** A kill now lands as freeze → shake → flash → particles → sound, with the shake scaled to the event (7px on a player hit, 14 on a slam, 22 on a boss death) rather than one size for everything.
 
@@ -285,9 +319,10 @@ The zoom deliberately does **not** re-bake the floor and wall layers. Those are 
 
 Redesigned against standard HUD practice — primary state in the corners, the centre of the screen kept clear, and numbers backed up by something you can read at a glance:
 
-- **Top-left** is run status: biome, room count, and a progress rail. Wave counter sits under it, only while a fight is live.
+- **Top-left** is run status: biome, rooms cleared out of the floor's total, a progress rail, and the name of the room you are standing in. Wave counter sits under it, only while a fight is live.
+- **Top-right** is the minimap: the whole floor from the moment you arrive, rooms drawn as shapes with their kind's icon, cleared ones filled, the live one ringed, and you as a dot. Under it, when there is somewhere to be, an arrow at the screen edge points at it.
 - **Top-centre** carries nothing but VERITY's health bar, and only during a boss.
-- **Bottom-left** is your body: hex agent portrait tinted to your agent, plus segmented health and shield bars — chunks read faster under pressure than a smooth bar. Abilities are keycap tiles with a radial cooldown sweep; the ultimate pulses when it's up and plays a tone the moment it charges.
+- **Bottom-left** is your body: hex agent portrait tinted to your agent, plus segmented health and shield bars — chunks read faster under pressure than a smooth bar. Abilities are keycap tiles with a radial cooldown sweep, the parry sits alongside them with its own cooldown and a count of how many you have caught, and the ultimate pulses when it's up and plays a tone the moment it charges.
 - **Bottom-right** is your gun: name, big ammo count, and a segmented magazine strip so you can read your rounds without reading digits. Credits are demoted to a small chip, since they're tertiary.
 
 Visually everything is built from one part: a notched plate with clipped corners, an accent spine in the relevant colour, and faint scanlines. Agent cards, protocol cards, roster tiles, buttons, inputs and the results rows all use it, so the menus and the HUD read as one system rather than a pile of rounded rectangles.
@@ -300,17 +335,17 @@ The design follows the five-criteria framework from Lemoine, Laforcade and Georg
 
 | | | BLACKMARK |
 |---|---|---|
-| **Generation** | Q1 What is generated? | The arena: size, cover blocks, ruined walls, crate clusters, props, lamps, three doors, plus the enemy roster and the shop stock. |
-| | Q2 When? | Once per room, at the moment the squad walks through a door. |
-| | Q3 Based on what? | Room index (size, enemy budget, waves, enemy pool), floor number (biome, boss tier), squad size (boss health). |
-| **Death / Hurt** | Q4 How can you be hurt? | Enemy fire, contact with rushers and brutes, VERITY's charge, rings, spirals and telegraphed slams. |
+| **Generation** | Q1 What is generated? | The whole floor: which cells hold rooms, how big each one is, which room is which kind, the corridors joining them, the doors, the furniture, the interactables, plus each room's enemy roster and the shop stock. |
+| | Q2 When? | Once per floor, when the squad takes the stairs. |
+| | Q3 Based on what? | Floor number (size, biome, boss tier, enemy pool), room kind and depth (enemy budget, waves, loot tier), squad size (boss health). |
+| **Death / Hurt** | Q4 How can you be hurt? | Enemy fire, contact with rushers and brutes, VERITY's charge, rings, spirals and telegraphed slams. Everything that can hurt you telegraphs first — an aim line, a wind-up flash — and a parry on that tell turns it around. |
 | | Q5 Consequences? | Shield first and it regrows; health does not. At zero you are downed, not dead — a teammate picks you up in 3s. Bleed out over 28s and you are out of the run. Everyone down ends it. |
-| | Q6 Where? | Anywhere in a fight or boss room. Never in a shop room, and never from a spawn placed within 300px of a living player. |
-| **Variety** | Q7 What varies? | Arena layout, biome, enemy mix, door rewards, protocol offers, shop stock, weapon drops, VERITY's attack order. |
-| | Q8 How? | Random within constraints, steered by the room index. Player choice steers the rest: which door, which protocol, which gun, which agent. |
+| | Q6 Where? | Inside the room you walked into, never outside it. Never in a quiet room, and never from a spawn placed within 300px of a living player. |
+| **Variety** | Q7 What varies? | Floor layout, which room kinds turn up and where, biome, enemy mix, chest and NPC placement, protocol offers, shop stock, weapon drops, VERITY's attack order. |
+| | Q8 How? | Random within constraints, steered by floor depth. Player choice steers the rest: which rooms you bother to walk to, which protocol, which gun, which agent. |
 | **Progress** | Q9 What carries over? | Marks, and everything bought with them — agents, shield, health, starting credits, starting weapon, a free protocol. Runs, wins and best depth are recorded. Nothing else survives. |
-| **Difficulty** | Q10 What raises it? | Enemy health +11% per room, larger enemy budget, a third wave after room 5, wider enemy pool (spitters from room 3, brutes from 6), boss tier per floor, and carried loot slowing you down. |
-| | Q11 How is it sequenced? | Three floors of three fights then a boss, with a shop after each boss. Difficulty rises monotonically within a floor and steps up at each boss. |
+| **Difficulty** | Q10 What raises it? | Enemy health scaling with depth, larger enemy budget, extra waves in Elite/Ambush/Challenge rooms, wider enemy pool further in, boss tier per floor, and carried loot slowing you down. Enemy damage is roughly double what it was — most things two- to four-shot you now, which is the point of having a parry. |
+| | Q11 How is it sequenced? | Three floors. Within a floor difficulty rises with depth and with the room kind you choose to walk into; it steps up at each boss. |
 
 Two of their empirical findings are implemented directly: enemies never spawn near a living player (their trials found children losing health before they could react, which reads as unfair rather than hard), and currency is paid per room cleared rather than dropped at random (they found luck-based coins left early runs with nothing to show).
 
@@ -340,7 +375,15 @@ An earlier build stuttered badly and could lock up when an ability was used. Bot
 
 Bullets are drawn as **tracers** now — a hot head with a streak fading out behind it, oriented along travel — instead of round glows floating in place. VERITY's projectiles stay legible orbs, because you have to dodge those.
 
-Measured on the profiler: **60 fps with ~80 bullets on screen during VERITY's phase-3 bullet hell**, and disabling any single draw stage changes nothing — the renderer is no longer the bottleneck. Particles, floaters and rings all have hard caps so no effect can snowball.
+**Drawing a world instead of a room.** A floor is far bigger than the screen, so the old "bake the whole arena once" trick would mean a 3700×2000 bitmap per layer. The world is baked into 512px chunks instead, cached with an LRU, and only the slice of each chunk that is actually on screen gets blitted. Three things keep it from hitching:
+
+- **At most one chunk is baked per frame.** A region that is not ready yet draws as flat ground for a frame rather than stalling the game while it rasterises.
+- **One chunk is baked ahead**, in the ring just outside the view, on any frame that did not already bake something. Walking is continuous, so the ground you are about to see is usually ready before you see it.
+- **Floor tiles under walls are skipped.** The wall rectangles are rasterised into a tile mask once per floor, and about two thirds of the tile draws in a chunk turn out to be under solid rock nobody will ever see.
+
+The other two things worth knowing: full-screen radial gradients are **baked to a canvas and blitted**, not evaluated per pixel per frame. The vignette alone was costing more than the floor, the walls and every enemy in the room put together; the low-health pulse is the same picture faded with `globalAlpha`.
+
+Measured in the headless sandbox (software rasteriser, no GPU): **worst frame 30–43ms while teleporting across an entire floor and baking fifty chunks**, and a steady 45–50fps with a bullet-hell on screen where a blank frame only manages 55. Bandwidth is **36 KB/s per client with four players** — the door, room and interactable state only rides along when it changes, with a resync every two seconds, which is a fifth of the traffic saved on its own.
 
 The server tick is wrapped so one bad frame logs and continues instead of throwing inside `setInterval`, which in Node would take down every lobby on the box.
 
@@ -352,14 +395,16 @@ Both set `BM_TEST=1`, which enables a teleport/debug message so tests can place 
 
 - `server.js` — authoritative simulation at 30Hz, snapshots at 30Hz. Clients send intent only (movement bits, aim angle, "I pressed Q"). Positions, damage, melee arcs, loot, room types, boss AI and the run state machine all live here, so a modified client can't shoot through walls, hand itself protocols, or arrive with an illegal character sheet.
 - `data.js` — all the content: classes, attributes, perks, weapons, room types, curses, challenges, protocols, enemy archetypes. Tuning lives here, one file, plain numbers.
-- `public/client.js` — canvas renderer. Snapshot interpolation, baked floor layers per room, biome palettes, particles, screen shake, hit stop, camera punch, and VERITY's face.
+- `world.js` — floor generation: room placement, the spanning tree and its extra edges, corridor carving, tile rasterisation, rectangle merging, door detection and per-room dressing. Nothing in here knows about players.
+- `public/client.js` — canvas renderer. Snapshot interpolation, chunked world baking, the follow camera, the minimap, biome palettes, particles, screen shake, hit stop, camera punch, and VERITY's face.
 - `public/audio.js` — the whole mix: synthesised effects, the four-track music sequencer, and the three volume buses.
 - Avatars are centre-cropped and downscaled to 128px JPEG in the browser, so they cost ~6KB and get relayed once, not per frame.
 
 ## Known rough edges
 
 - No client-side prediction, so movement has a small delay at high ping. Fine within a continent.
-- No mobile controls yet — needs virtual sticks.
+- No mobile controls yet — needs virtual sticks, and the parry needs a button.
 - Floors 2 and 3 reuse VERITY at higher tiers until the next boss exists.
+- Enemies stay inside the room they were spawned in. They will not chase you down a corridor, which is a deliberate simplification and also the next thing worth fixing.
 - Levelling is manual: a character's level lives in its file and nothing raises it yet, so every build starts at 8 points until Training Regimen is bought. Wiring marks into levels is a few lines in `endRun` when you want it.
 - Guns have no sprites — the Oubliette pack is a melee pack, so guns are still drawn as code art in the hand.

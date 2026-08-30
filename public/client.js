@@ -8,6 +8,10 @@ const TAU = Math.PI * 2;
 const lerp = (a, b, t) => a + (b - a) * t;
 const clamp = (v, a, b) => (v < a ? a : v > b ? b : v);
 const smooth = (dt, rate) => 1 - Math.exp(-rate * dt);
+/* How far back the camera sits. Wide enough that a whole room fits when you
+   stand in the middle of one — the readability the fitted camera gave us —
+   without being so wide that a corridor feels like a hallway seen from orbit. */
+const CAM_Z = 0.92;
 const esc = s => String(s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 
 function show(name) {
@@ -41,7 +45,7 @@ const S = {
   enemies: new Map(),
   arena: null, snap: null, me: null, boss: null, bossR: null,
   bullets: new Map(),
-  phase: 'fight', roomIdx: 0, roomTot: 14,
+  phase: 'fight', floorIdx: 0, floors: 3,
   particles: [], floaters: [], rings: [],
   shake: 0, t: 0, pfpData: null,
   keys: {}, mouse: { x: 0, y: 0 }, mouseDown: false,
@@ -87,7 +91,7 @@ function profileId() {
   }
 }
 const PID = profileId();
-const skillWasReady = { ab: false, ult: false };
+const skillWasReady = { ab: false, ult: false, parry: false };
 
 // ============================================================ AVATAR UPLOAD
 const pctx = $('pfpPreview').getContext('2d');
@@ -305,23 +309,26 @@ function handle(m) {
       S.cam.x = S.cam.y = 0;
       $('feed').innerHTML = '';
       show('game'); resize();
-      musicState('combat', 2.2);
+      musicState('shop', 2.2);
       break;
-    case 'room':
-      S.arena = m.arena; S.roomIdx = m.index; S.roomTot = m.total;
+    case 'floor':
+      S.arena = m.arena; S.floorIdx = m.floor; S.floors = m.floors;
       S.ents.clear(); S.enemies.clear(); S.bullets.clear(); S.bossR = null;
       S.hitstop = 0; S.zoom = S.zoomT = 1; S.zoomHold = 0;
-      S.cam.x = S.cam.y = 0;
+      S.cam.set = 0;
+      lastRoomKind = null;
       buildFloor();
       $('hudBiome').textContent = biome().name;
-      $('bossBar').classList.toggle('hidden', m.kind !== 'boss');
-      if (m.challenge) addFeed(`<b>${esc(m.challenge.name)}</b> — ${esc(m.challenge.blurb)}`, 'gold');
-      // A shop is the safe beat between fights, so it gets the calm track and
-      // a long fade; the boss track waits until VERITY is actually in the room.
-      // the quiet room types share the calm track; anything that can hurt you
-      // gets the combat one, and VERITY takes over when it actually shows up
-      musicState(QUIET_ROOMS[m.kind] ? 'shop' : 'combat', QUIET_ROOMS[m.kind] ? 2.4 : 1.8);
+      $('bossBar').classList.add('hidden');
       break;
+    case 'roomkind': {
+      // a test hook renamed a room mid-floor; keep the map honest, and drop the
+      // baked chunks so the furniture that came with the old kind goes with it
+      const RK = S.arena && S.arena.rooms[m.id];
+      if (RK) RK.kind = m.kind;
+      if (m.dressing && S.arena) { S.arena.dressing = m.dressing; chunks.clear(); }
+      break;
+    }
     case 's':
       applySnapshot(m);
       // events now ride inside the snapshot instead of arriving as their own frames
@@ -709,6 +716,22 @@ function renderArmoury() {
 }
 
 // the kill feed lives inside the game HUD, so lobby messages need their own home
+/* An NPC line, shown as a plate at the bottom of the screen. It fades on its
+   own — a dialogue box you have to dismiss is a dialogue box that gets in the
+   way of the thing chasing you. */
+let talkTimer = null;
+function showTalk(m) {
+  const el = $('talkBox');
+  if (!el) return;
+  const who = { merchant: 'MERCHANT', smith: 'SMITH', oracle: 'ORACLE',
+    quartermaster: 'QUARTERMASTER', wanderer: 'WANDERER' }[m.role] || 'SOMEONE';
+  el.innerHTML = `<b>${esc(who)}</b><span>${esc(m.line)}</span>`;
+  el.classList.remove('hidden');
+  clearTimeout(talkTimer);
+  talkTimer = setTimeout(() => el.classList.add('hidden'), m.gave ? 5200 : 4200);
+  Sfx.ui();
+}
+
 let notifyTimer = null;
 function notify(html, tone) {
   if ($('screen-game').classList.contains('active')) { addFeed(html, tone); return; }
@@ -796,6 +819,12 @@ function renderResults(m) {
 
 // =============================================================== SNAPSHOTS
 function applySnapshot(m) {
+  /* Doors, room flags and interactables only ride along when they change, so
+     carry the last known copy forward. Everything downstream can keep reading
+     them off the snapshot as though they arrived every frame. */
+  if (m.rm) S.wRm = m.rm; else m.rm = S.wRm || [];
+  if (m.dr) S.wDr = m.dr; else m.dr = S.wDr || [];
+  if (m.sp) S.wSp = m.sp; else m.sp = S.wSp || [];
   S.snap = m; S.me = m.me; S.phase = m.ph;
 
   // players
@@ -812,7 +841,7 @@ function applySnapshot(m) {
   // enemies
   const eseen = new Set();
   for (const a of m.es) {
-    const [eid, type, x, y, ang, hp, mhp, flash, mark, spawn, elite] = a;
+    const [eid, type, x, y, ang, hp, mhp, flash, mark, spawn, elite, aim, tell, stun] = a;
     eseen.add(eid);
     let e = S.enemies.get(eid);
     if (!e) { e = { rx: x, ry: y, rang: ang, lx: x, ly: y, flip: false, moving: false }; S.enemies.set(eid, e); }
@@ -821,7 +850,7 @@ function applySnapshot(m) {
     e.moving = Math.hypot(dx, dy) > 1.1;
     if (dx < -0.6) e.flip = true; else if (dx > 0.6) e.flip = false;
     e.lx = x; e.ly = y;
-    Object.assign(e, { eid, type, x, y, ang, hp, mhp, flash, mark, spawn, elite });
+    Object.assign(e, { eid, type, x, y, ang, hp, mhp, flash, mark, spawn, elite, aim, tell, stun });
     S.enemies.set(eid, e);
   }
   for (const id of [...S.enemies.keys()]) if (!eseen.has(id)) S.enemies.delete(id);
@@ -849,24 +878,45 @@ function applySnapshot(m) {
   updateHUD(m);
 }
 
+// The music follows the room you are standing in rather than a screen change,
+// because there are no screen changes any more.
+let lastRoomKind = null;
+function syncRoomMusic(m) {
+  const A = S.arena;
+  if (!A || !A.rooms) return;
+  const R = A.rooms[m.me && m.me.rid !== undefined ? m.me.rid : 0];
+  const kind = m.boss ? 'boss' : (R ? R.kind : 'fight');
+  if (kind === lastRoomKind) return;
+  lastRoomKind = kind;
+  if (m.boss) musicState('boss', 2.4);
+  else musicState(QUIET_ROOMS[kind] || kind === 'start' ? 'shop' : 'combat', 2.0);
+}
+
 function updateHUD(m) {
   const me = m.me;
+  syncRoomMusic(m);
   const my = m.ps.find(p => p.id === S.id);
   const agent = S.catalog && my ? S.catalog.classes[my.cl] : null;
   if (agent) document.documentElement.style.setProperty('--ac', agent.color);
 
-  $('hudRoom').textContent = `${m.idx + 1}/${m.tot}`;
-  $('runProgress').style.width = ((m.idx / Math.max(1, m.tot - 1)) * 100) + '%';
+  const cleared = (m.rm || []).filter(x => x & 1).length;
+  const total = (m.rm || []).length || 1;
+  $('hudRoom').textContent = `${cleared}/${total}`;
+  $('runProgress').style.width = ((cleared / total) * 100) + '%';
   $('hudWave').classList.toggle('hidden', !(m.wv && m.wv[1] && m.ph === 'fight' && !m.boss));
   if (m.wv) $('hudWaveN').textContent = `${m.wv[0]}/${m.wv[1]}`;
 
-  // what kind of room this is, said plainly, because the door promised it
-  const rk = S.catalog && S.catalog.rooms[m.kd];
+  // what kind of room you are standing in, named on the HUD
+  const A = S.arena;
+  const here = A && A.rooms && m.me ? A.rooms[m.me.rid] : null;
+  const rk = S.catalog && here && S.catalog.rooms[here.kind];
   const rl = $('hudRoomKind');
-  if (rl && rk) {
-    rl.textContent = rk.name;
-    rl.style.color = rk.color;
+  if (rl) {
+    rl.textContent = rk ? rk.name : (here && here.kind === 'start' ? 'Landing' : '');
+    rl.style.color = rk ? rk.color : 'var(--fg-faint)';
   }
+  // the boss bar only while VERITY is actually up
+  $('bossBar').classList.toggle('hidden', !m.boss);
 
   // run inventory: keys, forge tokens and any curses taken
   const inv = $('hudInv');
@@ -949,6 +999,20 @@ function updateHUD(m) {
   }
   $('hudCredits').textContent = me.cr;
 
+  // parry readiness: a ring that fills back up, because a parry you cannot
+  // throw is the single most important thing to know while being shot at
+  const pr = $('skillParry');
+  if (pr) {
+    const pct = me.pcm > 0 ? clamp(me.pcd / me.pcm, 0, 1) : 0;
+    pr.querySelector('.sweep').style.setProperty('--p', (pct * 100) + '%');
+    const ready = me.pcd <= 0;
+    if (ready && !skillWasReady.parry) Sfx.ui();
+    skillWasReady.parry = ready;
+    pr.classList.toggle('ready', ready);
+    const pc = $('parryCount');
+    if (pc) pc.textContent = me.prs || 0;
+  }
+
   // boss bar
   if (m.boss) {
     $('bossBar').classList.remove('hidden');
@@ -967,17 +1031,22 @@ function updateHUD(m) {
   $('portalHint').classList.toggle('hidden', !m.cd);
   if (m.cd) $('portalCd').textContent = Math.ceil(m.cd);
 
-  // shop proximity
+  // Stall proximity. There is no shop *phase* any more — a floor can hold two
+  // shops and a forge at once — so standing next to the thing is the whole test.
   S.nearShop = null;
-  if (m.ph === 'shop' && my) {
+  if (my) {
     for (const s of m.sh) {
       const [i, x, y, kind, name, cost, sold, blurb] = s;
       if (sold) continue;
-      if ((my.x - x) ** 2 + (my.y - y) ** 2 < 64 * 64) { S.nearShop = { name, cost, blurb }; break; }
+      if ((my.x - x) ** 2 + (my.y - y) ** 2 < 74 * 74) {
+        S.nearShop = { name, cost, blurb, free: kind === 'temper' || kind === 'affix' };
+        break;
+      }
     }
   }
   $('shopHint').classList.toggle('hidden', !S.nearShop);
-  if (S.nearShop) $('shopTxt').textContent = `${S.nearShop.name} — ${S.nearShop.cost} cr · ${S.nearShop.blurb}`;
+  if (S.nearShop) $('shopTxt').textContent =
+    `${S.nearShop.name} — ${S.nearShop.free ? '1 token' : S.nearShop.cost + ' cr'} · ${S.nearShop.blurb}`;
 
   // protocol picker
   if (me.ch && !S.choicesOpen) openChoices(me.ch);
@@ -1034,6 +1103,12 @@ function onEvent(m) {
     case 'protocol': addFeed(`<b>${esc(m.name)}</b> online`, 'gold'); Sfx.uiBig(); break;
     case 'bought': addFeed(`bought <b>${esc(m.name)}</b>`, 'gold'); Sfx.coin(); break;
     case 'nope': addFeed(m.m, 'blood'); Sfx.dry(); break;
+    case 'note': addFeed(m.m, 'jade'); break;
+    // sitting down by the fire: green motes and a soft chime, once per room
+    case 'rest':
+      if (m.id === S.id) { addFeed('The fire takes the edge off', 'jade'); Sfx.heal(); }
+      burst(m.x, m.y - 10, '#3fd6a8', 22, 90);
+      break;
     case 'pick':
       if (m.type === 'weapon') addFeed(`picked up the <b>${esc(S.catalog.weapons[m.w].name)}</b>`, 'gold');
       Sfx.pickup();
@@ -1045,9 +1120,34 @@ function onEvent(m) {
     // --- melee. The swing itself is drawn from the snapshot, so these are
     // only the moments of contact.
     case 'swing': Sfx.swing(m.w); break;
+    case 'parrystart': if (m.id === S.id) Sfx.parryStart(); break;
+    case 'parry':
+      addRing(m.x, m.y, m.perfect ? 10 : 8, m.perfect ? 130 : 70, m.perfect ? 0.45 : 0.28,
+        m.perfect ? '#ffffff' : '#8ec5ff');
+      burst(m.x, m.y, m.perfect ? '#ffffff' : '#8ec5ff', m.perfect ? 22 : 10, m.perfect ? 260 : 150);
+      Sfx.parry(!!m.perfect);
+      if (m.perfect) {
+        // the whole point of a perfect read is that you feel it land
+        hitstop(0.085, 0.06);
+        S.shake = Math.max(S.shake, 9);
+        camPunch(1.045, 0.3);
+        if (m.id === S.id) addFeed('<b>PARRY</b>', 'gold');
+      } else hitstop(0.03, 0.06);
+      break;
+    case 'slice': burst(m.x, m.y, '#cfe4ff', 6, 120); Sfx.slice(); break;
+    case 'chest': burst(m.x, m.y, '#e6b450', 26, 180); Sfx.chest(); break;
+    case 'chestrap': S.shake = Math.max(S.shake, 14); Sfx.dry(); addFeed('the chest was <b>bait</b>', 'blood'); break;
+    case 'npcgave': burst(m.x, m.y, '#8ec5ff', 18, 150); Sfx.pickup(); break;
+    case 'talk': showTalk(m); break;
+    case 'sealed': Sfx.door(); addFeed('the doors <b>lock</b>', 'blood'); break;
+    case 'doors': if (!m.shut) Sfx.door(); break;
+    case 'roomstate': break;
+    case 'aim': Sfx.aim(); break;
+    case 'tell': break;
+    case 'lunge': break;
     case 'melee':
       burst(m.x, m.y, m.c ? '#ffd484' : '#e8f0ff', m.c ? 14 : 8, m.c ? 200 : 140);
-      Sfx.hit(m.c);
+      Sfx.meleeHit(m.w, m.c);
       hitstop(m.c ? 0.06 : 0.038);
       break;
     case 'shock':
@@ -1201,7 +1301,7 @@ function resize() {
   canvas.width = Math.round(VW * DPR);
   canvas.height = Math.round(VH * DPR);
   ctx.setTransform(DPR, 0, 0, DPR, 0, 0);
-  invalidateScaled();
+  chunks.clear();
 }
 window.addEventListener('resize', resize);
 if (window.ResizeObserver) {
@@ -1221,6 +1321,7 @@ window.addEventListener('keydown', e => {
   if (e.code === 'KeyQ') sendMsg({ t: 'ab' });
   if (e.code === 'KeyF') sendMsg({ t: 'ult' });
   if (e.code === 'KeyE') sendMsg({ t: 'buy' });
+  if (e.code === 'Space') sendMsg({ t: 'pa' });
   if (e.code === 'KeyM') { const m = Sfx.toggle(); syncMute(); if (!m) musicState(musicWant, 0.8); }
   if (['KeyQ', 'KeyF', 'KeyR', 'KeyE', 'Space'].includes(e.code)) e.preventDefault();
 });
@@ -1230,7 +1331,11 @@ canvas.addEventListener('mousemove', e => {
   const r = canvas.getBoundingClientRect();
   S.mouse.x = e.clientX - r.left; S.mouse.y = e.clientY - r.top;
 });
-canvas.addEventListener('mousedown', e => { if (e.button === 0) S.mouseDown = true; });
+canvas.addEventListener('mousedown', e => {
+  if (e.button === 0) S.mouseDown = true;
+  // right-click parries, for anyone who would rather not use the thumb
+  if (e.button === 2) { e.preventDefault(); sendMsg({ t: 'pa' }); }
+});
 window.addEventListener('mouseup', e => { if (e.button === 0) S.mouseDown = false; });
 canvas.addEventListener('contextmenu', e => e.preventDefault());
 
@@ -1252,7 +1357,8 @@ function pumpInput() {
     | (S.keys.KeyS || S.keys.ArrowDown ? 2 : 0)
     | (S.keys.KeyA || S.keys.ArrowLeft ? 4 : 0)
     | (S.keys.KeyD || S.keys.ArrowRight ? 8 : 0)
-    | (S.mouseDown ? 16 : 0);
+    | (S.mouseDown ? 16 : 0)
+    | (S.keys.Space ? 64 : 0);
   sendMsg({ t: 'i', k, a: aimAngle() });
 }
 
@@ -1285,8 +1391,60 @@ const BIOME = {
 };
 const biome = () => BIOME[(S.arena && S.arena.biome) || 'vault'] || BIOME.vault;
 
-let floorLayer = null, motes = [];
+/* ================================================== THE WORLD LAYER
+   The world is far larger than the screen now, so it cannot be baked into one
+   bitmap the way a single room could — a 3600x2000 floor is thirty megabytes
+   before the wall layer, and there were two of those.
+
+   Instead the floor is baked in 1024px chunks, lazily, the first time a chunk
+   comes into view, and only the visible ones are drawn. A viewport holds about
+   six of them; the cache keeps a few more for the ones you just walked away
+   from and evicts the rest. Baking stays where it belongs — once per region,
+   not once per frame — without the memory bill of a whole-world bitmap. */
+let motes = [];
 const useAtlas = () => window.Atlas && Atlas.ready;
+
+/* 512 rather than 1024: baking is the one thing in this renderer that can miss
+   a frame, and a quarter of the area is a quarter of the spike. At most one
+   chunk is baked per frame — a region that is not ready yet draws as flat
+   ground for a frame instead of stalling the whole game while it renders. */
+const CHUNK = 512;
+const CHUNK_CAP = 64;                 // canvases kept alive at once
+const BAKE_BUDGET = 1;                // chunks baked per frame, hard cap
+let bakesThisFrame = 0;
+
+/* Most of a floor is solid rock, and a floor tile under a wall is a tile
+   nobody ever sees. Rasterising the wall rects into a tile grid once per floor
+   lets the chunk baker skip them — about two thirds of the tile draws in a
+   chunk, which is most of the frame-time spike when a new region comes into
+   view. */
+let wallMask = null, maskW = 0, maskH = 0;
+function buildWallMask() {
+  const A = S.arena;
+  if (!A) { wallMask = null; return; }
+  const G = 32;
+  maskW = Math.ceil(A.w / G) + 1;
+  maskH = Math.ceil(A.h / G) + 1;
+  wallMask = new Uint8Array(maskW * maskH);
+  for (const w of (A.walls || [])) {
+    // round inward: a tile only counts as hidden if the wall covers all of it,
+    // or a rect that stops mid-tile would punch a hole in the floor
+    const x0 = Math.ceil(w.x / G), x1 = Math.floor((w.x + w.w) / G);
+    const y0 = Math.ceil(w.y / G), y1 = Math.floor((w.y + w.h) / G);
+    for (let ty = Math.max(0, y0); ty < Math.min(maskH, y1); ty++) {
+      const row = ty * maskW;
+      for (let tx = Math.max(0, x0); tx < Math.min(maskW, x1); tx++) wallMask[row + tx] = 1;
+    }
+  }
+}
+// a tile is worth drawing unless it is fully swallowed by a wall
+function tileSeen(tx, ty) {
+  if (!wallMask) return true;
+  if (tx < 0 || ty < 0 || tx >= maskW || ty >= maskH) return false;
+  return wallMask[ty * maskW + tx] === 0;
+}
+const chunks = new Map();             // "cx,cy" -> { floor, wall, used }
+let chunkClock = 0;
 
 // tint the dungeon tiles toward the biome so all three floors don't look alike
 const BIOME_TILE_TINT = {
@@ -1296,167 +1454,183 @@ const BIOME_TILE_TINT = {
 };
 
 function buildFloor() {
-  if (useAtlas()) return buildFloorTiles();
-  return buildFloorProcedural();
+  chunks.clear();
+  buildWallMask();
+  seedMotes();
 }
 
-// ---------------------------------------------- tiled floor (real art path)
-function buildFloorTiles() {
+/* A deterministic hash, so a given tile always draws the same floor variant.
+   Math.random() here would reshuffle the floor every time a chunk was re-baked
+   — walk away, come back, and the room you remember is a different room. */
+function tileHash(x, y) {
+  let n = (x * 73856093) ^ (y * 19349663);
+  n = (n ^ (n >>> 13)) * 1274126177;
+  return ((n ^ (n >>> 16)) >>> 0) / 4294967296;
+}
+
+function makeChunk(cx, cy) {
   const A = S.arena;
   const B = biome();
-  const G = 32;                     // one 16px tile drawn at 2x
-  const c = document.createElement('canvas');
-  c.width = A.w; c.height = A.h;
-  const g = c.getContext('2d');
+  const ox = cx * CHUNK, oy = cy * CHUNK;
+  const G = 32;
+
+  const fc = document.createElement('canvas');
+  fc.width = CHUNK; fc.height = CHUNK;
+  const g = fc.getContext('2d');
   g.imageSmoothingEnabled = false;
+  g.fillStyle = '#07080c';
+  g.fillRect(0, 0, CHUNK, CHUNK);
+  g.translate(-ox, -oy);
 
-  g.fillStyle = '#0a0b0f';
-  g.fillRect(0, 0, A.w, A.h);
-
-  // weighted floor variety: mostly plain, occasional cracked or stained
-  for (let y = 0; y < A.h; y += G) {
-    for (let x = 0; x < A.w; x += G) {
-      const r = Math.random();
-      const name = r < 0.62 ? 'floor_1'
-        : r < 0.74 ? 'floor_2' : r < 0.82 ? 'floor_3'
-          : r < 0.88 ? 'floor_4' : r < 0.92 ? 'floor_5'
-            : r < 0.95 ? 'floor_6' : r < 0.98 ? 'floor_7' : 'floor_8';
-      Atlas.draw(g, name, x, y, 2);
+  if (useAtlas()) {
+    for (let y = oy; y < oy + CHUNK; y += G) {
+      for (let x = ox; x < ox + CHUNK; x += G) {
+        if (!tileSeen(x / G, y / G)) continue;
+        const r = tileHash(x / G, y / G);
+        const name = r < 0.62 ? 'floor_1'
+          : r < 0.74 ? 'floor_2' : r < 0.82 ? 'floor_3'
+            : r < 0.88 ? 'floor_4' : r < 0.92 ? 'floor_5'
+              : r < 0.95 ? 'floor_6' : r < 0.98 ? 'floor_7' : 'floor_8';
+        Atlas.draw(g, name, x, y, 2);
+      }
+    }
+  } else {
+    for (let y = oy; y < oy + CHUNK; y += G) {
+      for (let x = ox; x < ox + CHUNK; x += G) {
+        if (!tileSeen(x / G, y / G)) continue;
+        const r = tileHash(x / G, y / G);
+        g.fillStyle = r < 0.5 ? B.floor : r < 0.8 ? B.floor2 : B.floor3;
+        g.fillRect(x, y, G, G);
+      }
     }
   }
 
-  // a light scattering of floor features — rare enough to stay interesting
-  const FEATURE = {
-    grate: 'hole', bones: 'skull',
-    puddle: A.biome === 'overgrowth' ? 'wall_goo_base' : 'hole',
-    rubble: null, ash: null, moss: null, root: null, pipe: null,
-    hazard: null, cable: null, bolt: null, seam: null,
-  };
-  let placed = 0;
-  for (const p of (A.props || [])) {
-    const name = FEATURE[p.k];
-    if (!name || placed >= 6 || Math.random() < 0.65) continue;
-    placed++;
-    Atlas.draw(g, name, Math.round(p.x / G) * G, Math.round(p.y / G) * G, 2);
+  g.globalAlpha = 0.5;
+  for (const d of (A.decals || [])) {
+    if (d.x < ox - 120 || d.x > ox + CHUNK + 120 || d.y < oy - 120 || d.y > oy + CHUNK + 120) continue;
+    g.save(); g.translate(d.x, d.y); g.rotate(d.a);
+    g.fillStyle = d.k === 0 ? 'rgba(0,0,0,.30)' : d.k === 1 ? 'rgba(255,255,255,.035)'
+      : d.k === 2 ? 'rgba(0,0,0,.18)' : 'rgba(255,220,160,.03)';
+    g.beginPath(); g.ellipse(0, 0, d.r, d.r * 0.55, 0, 0, TAU); g.fill();
+    g.restore();
   }
-  // one ladder somewhere as a landmark
-  const lp = (A.props || [])[3];
-  if (lp) Atlas.draw(g, 'floor_ladder', Math.round(lp.x / G) * G, Math.round(lp.y / G) * G, 2);
+  g.globalAlpha = 1;
 
-  // biome wash so the three floors read differently
   g.globalCompositeOperation = 'overlay';
   g.fillStyle = BIOME_TILE_TINT[A.biome] || BIOME_TILE_TINT.vault;
-  g.fillRect(0, 0, A.w, A.h);
+  g.fillRect(ox, oy, CHUNK, CHUNK);
   g.globalCompositeOperation = 'multiply';
-  g.fillStyle = 'rgba(118,118,138,1)';
-  g.fillRect(0, 0, A.w, A.h);
-  paintLampCones(g, A, B);
+  g.fillStyle = 'rgba(112,112,132,1)';
+  g.fillRect(ox, oy, CHUNK, CHUNK);
+  paintLampCones(g, A, B, ox, oy);
   g.globalCompositeOperation = 'lighter';
-  for (const L of A.lights) {
+  for (const L of (A.lights || [])) {
+    if (L.x + L.r < ox || L.x - L.r > ox + CHUNK || L.y + L.r < oy || L.y - L.r > oy + CHUNK) continue;
     const rg = g.createRadialGradient(L.x, L.y, 1, L.x, L.y, L.r);
     const c1 = L.h ? B.lamp : B.warm;
-    rg.addColorStop(0, `rgba(${c1[0]},${c1[1]},${c1[2]},.13)`);
-    rg.addColorStop(.5, `rgba(${c1[0]},${c1[1]},${c1[2]},.05)`);
+    rg.addColorStop(0, `rgba(${c1[0]},${c1[1]},${c1[2]},.15)`);
+    rg.addColorStop(.5, `rgba(${c1[0]},${c1[1]},${c1[2]},.055)`);
     rg.addColorStop(1, 'rgba(0,0,0,0)');
     g.fillStyle = rg; g.beginPath(); g.arc(L.x, L.y, L.r, 0, TAU); g.fill();
   }
   g.globalCompositeOperation = 'source-over';
 
-  floorLayer = c;
-  seedMotes();
-  buildWallLayer();
-  invalidateScaled();
+  // walls get their own chunk canvas so entities sit between the two passes
+  const wc = document.createElement('canvas');
+  wc.width = CHUNK; wc.height = CHUNK + 96;
+  const w = wc.getContext('2d');
+  w.imageSmoothingEnabled = false;
+  w.translate(-ox, -oy);
+  const near = (A.walls || []).filter(q =>
+    q.x < ox + CHUNK + 64 && q.x + q.w > ox - 64 &&
+    q.y < oy + CHUNK + 200 && q.y + q.h > oy - 200);
+  if (useAtlas()) drawWallsTiled(w, A, near); else drawWallsProcedural(w, A, near);
+
+  return { floor: fc, wall: wc, used: chunkClock };
 }
 
-function seedMotes() {
+function getChunk(cx, cy, budgeted) {
+  const key = cx + ',' + cy;
+  let c = chunks.get(key);
+  if (c) { c.used = ++chunkClock; return c; }
+  if (budgeted && bakesThisFrame >= BAKE_BUDGET) return null;
+  c = makeChunk(cx, cy);
+  bakesThisFrame++;
+  window.__bakes = (window.__bakes || 0) + 1;
+  c.used = ++chunkClock;
+  chunks.set(key, c);
+  if (chunks.size > CHUNK_CAP) {
+    let oldest = null, oldestKey = null;
+    for (const [k, v] of chunks) if (!oldest || v.used < oldest.used) { oldest = v; oldestKey = k; }
+    if (oldestKey) chunks.delete(oldestKey);
+  }
+  return c;
+}
+
+/* Draw every chunk touching the view. `pass` is 'floor' or 'wall', so the
+   entities can be sandwiched between the two.
+
+   Only the slice of each chunk that is actually on screen gets blitted. Six
+   whole 1024² canvases twice a frame is six megapixels of copying, most of it
+   off-screen; clipping to the view cuts it to roughly the viewport, which on a
+   software rasteriser is the difference between 43fps and 60. */
+function drawChunks(pass, x0, y0, x1, y1) {
   const A = S.arena;
-  motes = [];
-  for (let i = 0; i < 70; i++) {
+  const c0 = Math.max(0, Math.floor(x0 / CHUNK)), c1 = Math.floor(x1 / CHUNK);
+  const r0 = Math.max(0, Math.floor(y0 / CHUNK)), r1 = Math.floor(y1 / CHUNK);
+  const maxC = Math.floor((A.w - 1) / CHUNK), maxR = Math.floor((A.h - 1) / CHUNK);
+  const wall = pass === 'wall';
+  const H = wall ? CHUNK + 96 : CHUNK;    // the wall layer overhangs downward
+  const vx0 = Math.floor(x0), vy0 = Math.floor(y0);
+  const vx1 = Math.ceil(x1), vy1 = Math.ceil(y1);
+  for (let cy = r0; cy <= Math.min(r1, maxR); cy++) {
+    for (let cx = c0; cx <= Math.min(c1, maxC); cx++) {
+      const ox = cx * CHUNK, oy = cy * CHUNK;
+      const sx = Math.max(0, vx0 - ox), sy = Math.max(0, vy0 - oy);
+      const ex = Math.min(CHUNK, vx1 - ox), ey = Math.min(H, vy1 - oy);
+      if (ex <= sx || ey <= sy) continue;
+      const ch = getChunk(cx, cy, true);
+      if (!ch) {                       // not baked yet: flat ground, no stall
+        if (!wall) {
+          ctx.fillStyle = biome().floor;
+          ctx.fillRect(ox + sx, oy + sy, ex - sx, ey - sy);
+        }
+        continue;
+      }
+      ctx.drawImage(wall ? ch.wall : ch.floor,
+        sx, sy, ex - sx, ey - sy,
+        ox + sx, oy + sy, ex - sx, ey - sy);
+    }
+  }
+  // Bake one chunk in the ring just outside the view, but only on a frame that
+  // did not already bake something. Walking is continuous, so a one-chunk
+  // margin means the tile you are about to see is ready before you see it.
+  if (!wall && bakesThisFrame < BAKE_BUDGET) prebake(c0, r0, c1, r1, maxC, maxR);
+}
+
+function prebake(c0, r0, c1, r1, maxC, maxR) {
+  for (let cy = Math.max(0, r0 - 1); cy <= Math.min(r1 + 1, maxR); cy++) {
+    for (let cx = Math.max(0, c0 - 1); cx <= Math.min(c1 + 1, maxC); cx++) {
+      if (chunks.has(cx + ',' + cy)) continue;
+      getChunk(cx, cy);
+      return;
+    }
+  }
+}
+
+/* Dust drifting in the light. The motes live in a window that follows the
+   camera rather than covering the world — a floor-wide cloud at this density
+   would be tens of thousands of particles, almost none of them on screen. */
+const MOTE_N = 90, MOTE_SPAN = 1400;
+function seedMotes() {
+  motes.length = 0;
+  for (let i = 0; i < MOTE_N; i++) {
     motes.push({
-      x: Math.random() * A.w, y: Math.random() * A.h,
-      r: 0.7 + Math.random() * 1.9, sp: 4 + Math.random() * 16,
+      x: Math.random() * MOTE_SPAN, y: Math.random() * MOTE_SPAN,
+      r: 0.6 + Math.random() * 1.8, sp: 4 + Math.random() * 14,
       a: Math.random() * TAU, ph: Math.random() * TAU,
     });
   }
-}
-
-function buildFloorProcedural() {
-  const A = S.arena;
-  if (!A) return;
-  const B = biome();
-  const SC = 0.65;
-  const c = document.createElement('canvas');
-  c.width = Math.ceil(A.w * SC); c.height = Math.ceil(A.h * SC);
-  const g = c.getContext('2d');
-  g.scale(SC, SC);
-
-  // ---- base concrete tile
-  const t = document.createElement('canvas');
-  t.width = t.height = 256;
-  const tg = t.getContext('2d');
-  tg.fillStyle = B.floor; tg.fillRect(0, 0, 256, 256);
-  const [sr, sg_, sb] = B.speck;
-  for (let i = 0; i < 2600; i++) {
-    const v = Math.random() * 18;
-    tg.fillStyle = `rgba(${sr + v},${sg_ + v},${sb + v},${.2 + Math.random() * .5})`;
-    tg.fillRect(Math.random() * 256, Math.random() * 256, 1, 1);
-  }
-  tg.strokeStyle = B.seam; tg.lineWidth = 1;
-  for (let i = 0; i <= 256; i += 64) {
-    tg.beginPath(); tg.moveTo(i, 0); tg.lineTo(i, 256); tg.stroke();
-    tg.beginPath(); tg.moveTo(0, i); tg.lineTo(256, i); tg.stroke();
-  }
-  // panel bolts on the seams
-  tg.fillStyle = 'rgba(255,255,255,.05)';
-  for (let x = 0; x <= 256; x += 64) for (let y = 0; y <= 256; y += 64) { tg.fillRect(x - 1.5, y - 1.5, 3, 3); }
-  g.fillStyle = g.createPattern(t, 'repeat');
-  g.fillRect(0, 0, A.w, A.h);
-
-  // ---- decals: stains, cracks, faded paint, scorch
-  for (const d of A.decals) {
-    g.save(); g.translate(d.x, d.y); g.rotate(d.a);
-    if (d.k === 0) {
-      const rg = g.createRadialGradient(0, 0, 1, 0, 0, d.r);
-      rg.addColorStop(0, 'rgba(0,0,0,.42)'); rg.addColorStop(1, 'rgba(0,0,0,0)');
-      g.fillStyle = rg; g.beginPath(); g.ellipse(0, 0, d.r, d.r * .7, 0, 0, TAU); g.fill();
-    } else if (d.k === 1) {
-      g.strokeStyle = 'rgba(0,0,0,.45)'; g.lineWidth = 1.8;
-      g.beginPath(); let x = -d.r, y = 0; g.moveTo(x, y);
-      for (let i = 0; i < 7; i++) { x += d.r / 3.5; y += (Math.random() - .5) * d.r * .45; g.lineTo(x, y); }
-      g.stroke();
-      // hairline branches
-      g.lineWidth = 1; g.strokeStyle = 'rgba(0,0,0,.3)';
-      g.beginPath(); g.moveTo(0, 0); g.lineTo(d.r * .4, -d.r * .3); g.stroke();
-    } else if (d.k === 2) {
-      g.strokeStyle = B.seam.replace(/[\d.]+\)$/, '.5)'); g.lineWidth = 5;
-      g.beginPath(); g.arc(0, 0, d.r * .8, .4, 2.6); g.stroke();
-    } else {
-      const rg = g.createRadialGradient(0, 0, 1, 0, 0, d.r * .8);
-      rg.addColorStop(0, 'rgba(10,6,4,.5)'); rg.addColorStop(1, 'rgba(10,6,4,0)');
-      g.fillStyle = rg; g.beginPath(); g.arc(0, 0, d.r * .8, 0, TAU); g.fill();
-    }
-    g.restore();
-  }
-
-  // ---- props
-  for (const p of (A.props || [])) drawProp(g, p, B);
-
-  // ---- ambient light pools
-  paintLampCones(g, A, B);
-  g.globalCompositeOperation = 'lighter';
-  for (const L of A.lights) {
-    const rg = g.createRadialGradient(L.x, L.y, 1, L.x, L.y, L.r);
-    const c1 = L.h ? B.lamp : B.warm;
-    rg.addColorStop(0, `rgba(${c1[0]},${c1[1]},${c1[2]},.10)`);
-    rg.addColorStop(.5, `rgba(${c1[0]},${c1[1]},${c1[2]},.035)`);
-    rg.addColorStop(1, 'rgba(0,0,0,0)');
-    g.fillStyle = rg; g.beginPath(); g.arc(L.x, L.y, L.r, 0, TAU); g.fill();
-  }
-  g.globalCompositeOperation = 'source-over';
-  floorLayer = c;
-  seedMotes();
-  buildWallLayer();
-  invalidateScaled();
 }
 
 function drawProp(g, p, B) {
@@ -1681,26 +1855,36 @@ function step(dt) {
   if (Math.abs(S.zoom - 1) < 0.004 && S.zoomHold <= 0) { S.zoom = 1; S.zoomT = 1; }
 
   const self = S.ents.get(S.id);
-  if (self) {
-    // look-ahead: the target sits between the agent and where they point, so
-    // you see a little more of what you are about to shoot into
-    const reach = 130;
+  if (self && S.arena) {
+    // Lead the camera toward where you are aiming, then clamp so the view
+    // never leaves the world. The clamp is what stops a corridor at the edge
+    // of the map from showing half a screen of nothing.
+    const reach = 120;
     S.cam.tx = self.rx + Math.cos(self.rang) * reach;
     S.cam.ty = self.ry + Math.sin(self.rang) * reach;
-    if (S.cam.x === 0 && S.cam.y === 0) { S.cam.x = S.cam.tx; S.cam.y = S.cam.ty; }
-    S.cam.x = lerp(S.cam.x, S.cam.tx, smooth(dt, 3.4));
-    S.cam.y = lerp(S.cam.y, S.cam.ty, smooth(dt, 3.4));
+    const z = CAM_Z * S.zoom;
+    const halfW = VW / (2 * z), halfH = VH / (2 * z);
+    const A = S.arena;
+    S.cam.tx = A.w > halfW * 2 ? clamp(S.cam.tx, halfW, A.w - halfW) : A.w / 2;
+    S.cam.ty = A.h > halfH * 2 ? clamp(S.cam.ty, halfH, A.h - halfH) : A.h / 2;
+    if (!S.cam.set) { S.cam.x = S.cam.tx; S.cam.y = S.cam.ty; S.cam.set = 1; }
+    S.cam.x = lerp(S.cam.x, S.cam.tx, smooth(dt, 6));
+    S.cam.y = lerp(S.cam.y, S.cam.ty, smooth(dt, 6));
+    // Clamp where the camera *is*, not only where it is heading. Coming out of
+    // a zoom punch the safe box grows back faster than the lerp can follow it,
+    // and one frame of that is a strip of black along the edge of the map.
+    S.cam.x = A.w > halfW * 2 ? clamp(S.cam.x, halfW, A.w - halfW) : A.w / 2;
+    S.cam.y = A.h > halfH * 2 ? clamp(S.cam.y, halfH, A.h - halfH) : A.h / 2;
   }
 
-  if (S.arena) {
-    const A = S.arena;
-    for (const m of motes) {
-      m.x += Math.cos(m.a) * m.sp * dt;
-      m.y += Math.sin(m.a) * m.sp * dt - 4 * dt;
-      m.a += (Math.random() - .5) * dt * 1.2;
-      if (m.x < 0) m.x += A.w; else if (m.x > A.w) m.x -= A.w;
-      if (m.y < 0) m.y += A.h; else if (m.y > A.h) m.y -= A.h;
-    }
+  // The dust drifts inside a window that wraps and is drawn relative to the
+  // camera, so it follows you instead of existing across the whole floor.
+  for (const m of motes) {
+    m.x += Math.cos(m.a) * m.sp * dt;
+    m.y += Math.sin(m.a) * m.sp * dt - 4 * dt;
+    m.a += (Math.random() - .5) * dt * 1.2;
+    if (m.x < 0) m.x += MOTE_SPAN; else if (m.x > MOTE_SPAN) m.x -= MOTE_SPAN;
+    if (m.y < 0) m.y += MOTE_SPAN; else if (m.y > MOTE_SPAN) m.y -= MOTE_SPAN;
   }
 
   for (let i = S.particles.length - 1; i >= 0; i--) {
@@ -1739,46 +1923,31 @@ function draw() {
   ctx.clearRect(0, 0, canvas.width, canvas.height);
   ctx.restore();
 
-  // fit the whole room on screen — Soul Knight reads the same way
-  const availW = VW - 36, availH = VH - 150;
-  const zBase = clamp(Math.min(availW / A.w, availH / A.h), 0.35, 1.25);
-  const z = zBase * S.zoom;
-
-  // Centre on the follow target while zoomed in, then clamp back toward the
-  // fit-centre by exactly the slack the zoom created. At zoom 1 the slack is
-  // zero and this collapses to the old framing, so the default view is
-  // unchanged and the pan can never expose an edge.
-  const centX = (VW - A.w * z) / 2;
-  const centY = 96 + (availH - A.h * z) / 2;
-  const slackX = Math.max(0, (A.w * z - availW) / 2);
-  const slackY = Math.max(0, (A.h * z - availH) / 2);
-  const ox = slackX ? clamp(VW / 2 - S.cam.x * z, centX - slackX, centX + slackX) : centX;
-  const oy = slackY ? clamp((96 + availH / 2) - S.cam.y * z, centY - slackY, centY + slackY) : centY;
+  /* The camera follows you now. A floor is far bigger than the screen, so
+     "fit the room" is not a thing that can be done any more — but the reason
+     that framing worked is worth keeping, which is that you could always see
+     the whole fight. So the zoom sits just wide enough to hold a room, the
+     camera leads slightly toward your aim, and it clamps hard at the world's
+     edges so you never pan into black. */
+  const z = CAM_Z * S.zoom;
+  const ox = VW / 2 - S.cam.x * z;
+  const oy = VH / 2 - S.cam.y * z;
   S.view = { z, ox, oy };
 
   const sh = S.shake;
   const shx = sh ? (Math.random() - .5) * sh : 0;
   const shy = sh ? (Math.random() - .5) * sh : 0;
 
-  // The floor and wall layers are static per room, so pre-scale them once to
-  // their on-screen size and blit 1:1. Rescaling two arena-sized surfaces every
-  // frame was the single biggest cost left in the renderer — so the bake stays
-  // pinned to the *base* zoom and the punch rides as a cheap blit scale
-  // instead of re-rasterising two room-sized layers on every frame of a zoom.
-  ensureScaledLayers(A, zBase);
-  // sizing the blit off the baked bitmap (not off A.w * z) keeps a zoom of 1
-  // an exact 1:1 copy, so the room is never resampled while nothing is happening
-  const pz = S.zoom;
+  // the world rectangle currently on screen, used to pick chunks
+  const vx0 = -(ox + shx) / z, vy0 = -(oy + shy) / z;
+  const vx1 = vx0 + VW / z, vy1 = vy0 + VH / z;
 
-  if (scaledFloor && !DBG.skip.floor) {
-    ctx.drawImage(scaledFloor, Math.round(ox + shx), Math.round(oy + shy),
-      scaledFloor.width * pz, scaledFloor.height * pz);
-  }
-
+  bakesThisFrame = 0;
   ctx.save();
   ctx.translate(ox + shx, oy + shy);
   ctx.scale(z, z);
-  if (!DBG.skip.motes) drawMotes();
+  if (!DBG.skip.floor) drawChunks('floor', vx0, vy0, vx1, vy1);
+  if (!DBG.skip.motes) drawMotes(S.cam.x, S.cam.y);
 
   // zones under everything
   if (S.snap && !DBG.skip.zones) for (let i = 0; i < S.snap.zn.length; i++) drawZone(S.snap.zn[i]);
@@ -1786,11 +1955,12 @@ function draw() {
   // pickups
   for (const [pid, type, x, y, wep] of (S.snap ? S.snap.pk : [])) drawPickup(type, x, y, wep);
 
-  // portals + shop
+  // the way down, the stalls, the sigils and everything you can walk up to
   if (S.snap) {
     for (const [x, y, kind] of S.snap.po) drawPortal(x, y, kind);
-    if (S.phase === 'shop' || S.phase === 'forge') for (const s of S.snap.sh) drawShopItem(s);
-    if (S.phase === 'curse') drawCurseSigils();
+    for (const st of S.snap.sh) drawShopItem(st);
+    drawCurseSigils();
+    drawSpots();
   }
 
   // rings (shockwaves)
@@ -1820,16 +1990,9 @@ function draw() {
   if (!DBG.skip.bullets) for (const b of S.bullets.values()) drawBullet(b);
 
   // walls on top so blocks properly occlude what stands behind them
-  ctx.restore();
-  if (scaledWall && !DBG.skip.walls) {
-    ctx.drawImage(scaledWall, Math.round(ox + shx), Math.round(oy + shy),
-      scaledWall.width * pz, scaledWall.height * pz);
-  }
-  ctx.save();
-  ctx.translate(ox + shx, oy + shy);
-  ctx.scale(z, z);
-  drawLampFixtures(ctx, A, biome());
-  drawDoors(A);
+  if (!DBG.skip.walls) drawChunks('wall', vx0, vy0, vx1, vy1);
+  drawLampFixtures(ctx, A, biome(), vx0, vy0, vx1, vy1);
+  drawWorldDoors(A, vx0, vy0, vx1, vy1);
 
   // particles + numbers
   if (!DBG.skip.particles) for (const p of S.particles) {
@@ -1851,65 +2014,25 @@ function draw() {
 
   ctx.restore();
   if (!DBG.skip.vignette) vignette();
-}
-
-// ---------------------------------------------------------------- walls
-// Walls never change inside a room, so bake them once instead of re-tiling a
-// few hundred drawImage calls every frame.
-let wallLayer = null;
-function buildWallLayer() {
-  const A = S.arena;
-  if (!A) { wallLayer = null; return; }
-  const c = document.createElement('canvas');
-  c.width = A.w; c.height = A.h + 96;      // room for the skirt below the bottom wall
-  const g = c.getContext('2d');
-  g.imageSmoothingEnabled = false;
-  if (useAtlas()) drawWallsTiled(g, A); else drawWallsProcedural(g, A);
-  wallLayer = c;
-}
-
-let scaledFloor = null, scaledWall = null, scaledKey = '';
-function invalidateScaled() { scaledKey = ''; }
-
-function ensureScaledLayers(A, z) {
-  const key = `${A.w}x${A.h}@${z.toFixed(4)}`;
-  if (key === scaledKey && scaledFloor && scaledWall) return;
-  scaledKey = key;
-  const w = Math.max(1, Math.ceil(A.w * z));
-  const hf = Math.max(1, Math.ceil(A.h * z));
-  const hw = Math.max(1, Math.ceil((A.h + 96) * z));
-
-  scaledFloor = document.createElement('canvas');
-  scaledFloor.width = w; scaledFloor.height = hf;
-  if (floorLayer) {
-    const g = scaledFloor.getContext('2d');
-    g.imageSmoothingQuality = 'high';
-    g.drawImage(floorLayer, 0, 0, w, hf);
-  }
-
-  scaledWall = document.createElement('canvas');
-  scaledWall.width = w; scaledWall.height = hw;
-  if (wallLayer) {
-    const g = scaledWall.getContext('2d');
-    g.imageSmoothingQuality = 'high';
-    g.drawImage(wallLayer, 0, 0, w, hw);
-  }
+  if (!DBG.skip.minimap) drawMinimap();
+  drawGuideArrow(ox + shx, oy + shy, z);
 }
 
 // Tiled walls: brick face across the block, a capped lip along the top, and a
 // 32px skirt below so blocks read as solid volumes you stand behind.
-function drawWallsTiled(ctx, A) {
+function drawWallsTiled(ctx, A, list) {
   const G = 32;
+  const walls = list || A.walls;
   ctx.imageSmoothingEnabled = false;
 
   // shadows for the free-standing blocks
-  for (const w of A.walls) {
+  for (const w of walls) {
     if (w.m === 'edge') continue;
     ctx.fillStyle = 'rgba(0,0,0,.5)';
     ctx.fillRect(w.x + 8, w.y + 14, w.w, w.h + 14);
   }
 
-  for (const w of A.walls) {
+  for (const w of walls) {
     if (w.m === 'crate') {
       Atlas.drawSprite(ctx, 'crate', w.x + w.w / 2, w.y + w.h / 2 - 6, 48, false, 0.5);
       continue;
@@ -1960,17 +2083,18 @@ function drawWallsTiled(ctx, A) {
 
 }
 
-function drawWallsProcedural(ctx, A) {
+function drawWallsProcedural(ctx, A, list) {
   const B = biome();
+  const walls = list || A.walls;
 
   // cast shadows first so they never land on top of a neighbouring block
-  for (const w of A.walls) {
+  for (const w of walls) {
     if (w.m === 'edge') continue;
     ctx.fillStyle = 'rgba(0,0,0,.5)';
     ctx.fillRect(w.x + 8, w.y + 13, w.w, w.h);
   }
 
-  for (const w of A.walls) {
+  for (const w of walls) {
     const H = w.m === 'edge' ? 20 : w.m === 'crate' ? 12 : 17;
     const isCrate = w.m === 'crate';
 
@@ -2038,8 +2162,10 @@ function drawWallsProcedural(ctx, A) {
   }
 }
 
-function drawLampFixtures(ctx, A, B) {
+function drawLampFixtures(ctx, A, B, vx0, vy0, vx1, vy1) {
   for (const L of A.lamps) {
+    // a floor has a couple of hundred lamps; only the visible ones matter
+    if (vx1 !== undefined && (L.x < vx0 - 60 || L.x > vx1 + 60 || L.y < vy0 - 60 || L.y > vy1 + 60)) continue;
     const flick = .82 + .18 * Math.sin(S.t * 7 + L.x * .3);
     ctx.save();
     ctx.translate(L.x, L.y);
@@ -2057,10 +2183,12 @@ function drawLampFixtures(ctx, A, B) {
 
 // The cones are static, so they are painted straight into the floor bake.
 // A full-surface additive blit every frame cost more than it was worth.
-function paintLampCones(g, A, B) {
+function paintLampCones(g, A, B, ox, oy) {
   g.save();
   g.globalCompositeOperation = 'lighter';
   for (const L of A.lamps) {
+    if (ox !== undefined && (L.x < ox - 420 || L.x > ox + CHUNK + 420 ||
+      L.y < oy - 520 || L.y > oy + CHUNK + 520)) continue;
     const len = 300 * L.s, top = 15, bot = 130 * L.s;
     const col = B.lamp;
     const grad = g.createLinearGradient(L.x, L.y, L.x, L.y + len * L.dir);
@@ -2076,103 +2204,65 @@ function paintLampCones(g, A, B) {
   g.restore();
 }
 
-// ----------------------------------------------------------------- doors
-function drawDoors(A) {
-  const B = biome();
-  const open = new Map();
-  if (S.snap) for (const [x, y, kind] of S.snap.po) open.set(x, kind);
+/* ------------------------------------------------------------- doors
+   A door is a real piece of the world now: open, it is a gap you walk through;
+   shut, it is a barred slab and the reason you cannot leave until the room is
+   empty. The shut state has to read instantly and from a distance, because it
+   is the game telling you a fight has started. */
+function drawWorldDoors(A, vx0, vy0, vx1, vy1) {
+  if (!A.doors || !S.snap) return;
+  const shut = S.snap.dr || [];
+  const T = A.T || 32;
+  for (const d of A.doors) {
+    if (d.x < vx0 - 80 || d.x > vx1 + 80 || d.y < vy0 - 80 || d.y > vy1 + 80) continue;
+    const isShut = !!shut[d.i];
+    const span = Math.max(1, d.span || 1) * T;
+    const w = d.vert ? T : span;
+    const h = d.vert ? span : T;
+    const x = d.x + T / 2 - w / 2;
+    const y = d.y + T / 2 - h / 2;
 
-  for (const dx of A.doors) {
-    const kind = open.get(dx);
-    const isOpen = kind !== undefined;
-    const info = portalInfo(kind);
-    const W = 48, T = 34;
-
-    ctx.save();
-    ctx.translate(dx, 0);
-
-    if (useAtlas()) {
-      // 16px door art drawn at 1.5x: 16 + 32 + 16 wide = 96, matching the gap
-      const s = 1.5;
-      ctx.imageSmoothingEnabled = false;
-      // the leaf straddles the 32px wall band; the arch sits just above it
-      const leafY = -14, leafH = 32 * s;
-      ctx.fillStyle = '#05070b';
-      ctx.fillRect(-W + 4, leafY, W * 2 - 8, leafH);
-      Atlas.draw(ctx, 'doors_frame_top', -W + 16 * s - 8 * s, leafY - 16 * s, s);
-      Atlas.draw(ctx, 'doors_leaf_' + (isOpen ? 'open' : 'closed'), -W + 8 * s, leafY, s);
-      Atlas.draw(ctx, 'doors_frame_left', -W - 8 * s, leafY, s);
-      Atlas.draw(ctx, 'doors_frame_right', W - 8 * s, leafY, s);
-      if (isOpen) {
-        const g = ctx.createLinearGradient(0, T, 0, T + 190);
-        g.addColorStop(0, info.c + '55');
-        g.addColorStop(1, info.c + '00');
-        ctx.fillStyle = g;
-        ctx.beginPath();
-        ctx.moveTo(-W + 6, T + 10); ctx.lineTo(W - 6, T + 10);
-        ctx.lineTo(W + 60, T + 190); ctx.lineTo(-W - 60, T + 190);
-        ctx.closePath(); ctx.fill();
-      } else {
-        ctx.fillStyle = `rgba(226,72,63,${.35 + .3 * Math.sin(S.t * 4)})`;
-        ctx.beginPath(); ctx.arc(0, T + 4, 4, 0, TAU); ctx.fill();
-      }
-      ctx.restore();
+    if (!isShut) {
+      // an open doorway: just a threshold marking, so the map reads at a glance
+      ctx.strokeStyle = 'rgba(230,180,80,.20)';
+      ctx.lineWidth = 2;
+      ctx.setLineDash([7, 7]);
+      ctx.beginPath();
+      if (d.vert) { ctx.moveTo(d.x + T / 2, y); ctx.lineTo(d.x + T / 2, y + h); }
+      else { ctx.moveTo(x, d.y + T / 2); ctx.lineTo(x + w, d.y + T / 2); }
+      ctx.stroke();
+      ctx.setLineDash([]);
       continue;
     }
 
-    // the opening itself
-    ctx.fillStyle = '#05070b';
-    ctx.fillRect(-W, 0, W * 2, T);
-
-    if (isOpen) {
-      // light spilling into the room
-      const g = ctx.createLinearGradient(0, T, 0, T + 190);
-      g.addColorStop(0, info.c + '55');
-      g.addColorStop(1, info.c + '00');
-      ctx.fillStyle = g;
-      ctx.beginPath();
-      ctx.moveTo(-W + 6, T); ctx.lineTo(W - 6, T);
-      ctx.lineTo(W + 60, T + 190); ctx.lineTo(-W - 60, T + 190);
-      ctx.closePath(); ctx.fill();
-      ctx.fillStyle = info.c;
-      ctx.globalAlpha = .5 + .35 * Math.sin(S.t * 3);
-      ctx.fillRect(-W + 4, T - 4, W * 2 - 8, 4);
-      ctx.globalAlpha = 1;
-    } else {
-      // shutter, closed until the room is empty
-      ctx.fillStyle = '#1c2029';
-      ctx.fillRect(-W + 4, 2, W * 2 - 8, T - 4);
-      ctx.fillStyle = 'rgba(0,0,0,.5)';
-      for (let y = 5; y < T - 4; y += 8) ctx.fillRect(-W + 5, y, W * 2 - 10, 3);
-      ctx.strokeStyle = 'rgba(226,72,63,.55)'; ctx.lineWidth = 2;
-      ctx.strokeRect(-W + 5, 3, W * 2 - 10, T - 6);
-      ctx.fillStyle = `rgba(226,72,63,${.45 + .35 * Math.sin(S.t * 4)})`;
-      ctx.beginPath(); ctx.arc(0, T / 2, 4, 0, TAU); ctx.fill();
+    const pulse = .55 + .25 * Math.sin(S.t * 4 + d.i);
+    ctx.fillStyle = '#1a1410';
+    ctx.fillRect(x, y, w, h);
+    ctx.fillStyle = '#3a2a1c';
+    ctx.fillRect(x + 3, y + 3, w - 6, h - 6);
+    // bars across the short axis
+    ctx.strokeStyle = `rgba(226,72,63,${pulse})`;
+    ctx.lineWidth = 4;
+    const n = Math.max(2, Math.round((d.vert ? h : w) / 26));
+    ctx.beginPath();
+    for (let i = 1; i < n; i++) {
+      const t = i / n;
+      if (d.vert) { ctx.moveTo(x + 2, y + h * t); ctx.lineTo(x + w - 2, y + h * t); }
+      else { ctx.moveTo(x + w * t, y + 2); ctx.lineTo(x + w * t, y + h - 2); }
     }
-
-    // frame posts
-    ctx.fillStyle = B.edgeTop;
-    ctx.fillRect(-W - 9, 0, 9, T + 8);
-    ctx.fillRect(W, 0, 9, T + 8);
-    ctx.fillStyle = 'rgba(0,0,0,.55)';
-    ctx.fillRect(-W - 9, T + 8, 9, 12);
-    ctx.fillRect(W, T + 8, 9, 12);
-    // hazard stripes on the lintel
-    ctx.save();
-    ctx.beginPath(); ctx.rect(-W, T - 7, W * 2, 7); ctx.clip();
-    for (let i = -W - 10; i < W + 10; i += 14) {
-      ctx.fillStyle = ((i / 14) | 0) % 2 ? 'rgba(230,180,80,.5)' : 'rgba(15,15,18,.6)';
-      ctx.beginPath();
-      ctx.moveTo(i, T - 8); ctx.lineTo(i + 8, T - 8); ctx.lineTo(i + 15, T); ctx.lineTo(i + 7, T);
-      ctx.closePath(); ctx.fill();
-    }
-    ctx.restore();
-    ctx.restore();
+    ctx.stroke();
+    ctx.strokeStyle = `rgba(255,110,90,${pulse})`;
+    ctx.lineWidth = 2;
+    ctx.strokeRect(x + 1, y + 1, w - 2, h - 2);
   }
 }
 
-function drawMotes() {
+function drawMotes(camX, camY) {
   if (!motes.length) return;
+  const bx = Math.floor(camX / MOTE_SPAN) * MOTE_SPAN;
+  const by = Math.floor(camY / MOTE_SPAN) * MOTE_SPAN;
+  ctx.save();
+  ctx.translate(bx, by);
   ctx.fillStyle = biome().mote;
   for (let b = 0; b < 3; b++) {
     ctx.globalAlpha = .10 + b * .07;
@@ -2187,6 +2277,7 @@ function drawMotes() {
     ctx.fill();
   }
   ctx.globalAlpha = 1;
+  ctx.restore();
 }
 
 function drawZone(z) {
@@ -2590,6 +2681,43 @@ function drawEnemy(e) {
 
   const flash = e.flash > 0;
 
+  /* The telegraphs. These are the whole reason enemies are allowed to hit as
+     hard as they do now: an aim line you can step out of, and a wind-up glow
+     before a charge. Every death should be traceable to a tell you ignored. */
+  if (e.aim > 0) {
+    const t = clamp(1 - e.aim / 0.8, 0, 1);
+    ctx.save();
+    ctx.rotate(e.ang);
+    ctx.strokeStyle = `rgba(255,90,70,${0.25 + 0.5 * t})`;
+    ctx.lineWidth = 1.5 + 2 * t;
+    ctx.setLineDash([12, 9]);
+    ctx.lineDashOffset = -S.t * 60;
+    ctx.beginPath(); ctx.moveTo(R + 4, 0); ctx.lineTo(560, 0); ctx.stroke();
+    ctx.setLineDash([]);
+    ctx.restore();
+    ctx.strokeStyle = `rgba(255,90,70,${0.4 + 0.4 * t})`;
+    ctx.lineWidth = 2;
+    ctx.beginPath(); ctx.arc(0, 0, R + 8 + (1 - t) * 8, 0, TAU); ctx.stroke();
+  }
+  if (e.tell > 0) {
+    const t = clamp(1 - e.tell / 0.6, 0, 1);
+    ctx.fillStyle = `rgba(255,140,60,${0.18 + 0.22 * t})`;
+    ctx.beginPath(); ctx.arc(0, 0, R + 16 * (1 - t) + 6, 0, TAU); ctx.fill();
+    ctx.strokeStyle = `rgba(255,170,90,${0.5 + 0.4 * t})`;
+    ctx.lineWidth = 3;
+    ctx.beginPath(); ctx.arc(0, 0, R + 10, 0, TAU); ctx.stroke();
+  }
+  if (e.stun > 0) {
+    ctx.strokeStyle = `rgba(255,217,59,${0.4 + 0.3 * Math.sin(S.t * 16)})`;
+    ctx.lineWidth = 2;
+    for (let i = 0; i < 3; i++) {
+      const a = S.t * 5 + (i / 3) * TAU;
+      ctx.beginPath();
+      ctx.arc(Math.cos(a) * (R + 12), Math.sin(a) * (R + 12) - 8, 2.5, 0, TAU);
+      ctx.stroke();
+    }
+  }
+
   // an elite wears a crown and a ring so it is obvious which one the room was
   // named after, from anywhere on screen
   if (e.elite) {
@@ -2934,6 +3062,36 @@ function drawSwing(e) {
   ctx.restore();
 }
 
+/* The parry, drawn in its three states. It shares the swing's visual grammar
+   on purpose — a thin outline is a promise, a bright fill is the live frames,
+   a fading ghost is the recovery — so a player who has learned to read one has
+   already learned to read the other. The perfect window is unmistakably
+   brighter than the late one, because that difference is the skill. */
+function drawParry(e) {
+  const R = 68 + 17;
+  const half = 2.5 / 2;
+  const a0 = e.pa - half, a1 = e.pa + half;
+  ctx.save();
+  ctx.translate(e.rx, e.ry);
+  if (e.pp === 1) {
+    const g = ctx.createRadialGradient(0, 0, 10, 0, 0, R);
+    const c = e.pf ? '255,255,255' : '140,197,255';
+    g.addColorStop(0, `rgba(${c},0.04)`);
+    g.addColorStop(0.7, `rgba(${c},${e.pf ? 0.30 : 0.16})`);
+    g.addColorStop(1, `rgba(${c},${e.pf ? 0.9 : 0.5})`);
+    ctx.fillStyle = g;
+    ctx.beginPath(); ctx.moveTo(0, 0); ctx.arc(0, 0, R, a0, a1); ctx.closePath(); ctx.fill();
+    ctx.strokeStyle = e.pf ? '#ffffff' : '#8ec5ff';
+    ctx.lineWidth = e.pf ? 3.5 : 2;
+    ctx.beginPath(); ctx.arc(0, 0, R, a0, a1); ctx.stroke();
+  } else if (e.pp === 2) {
+    ctx.strokeStyle = 'rgba(140,197,255,.18)';
+    ctx.lineWidth = 3;
+    ctx.beginPath(); ctx.arc(0, 0, R * 0.9, a0, a1); ctx.stroke();
+  }
+  ctx.restore();
+}
+
 // ---------------------------------------------------------------- agents
 function drawAgent(e) {
   const info = S.players.get(e.id) || { name: '?' };
@@ -2946,6 +3104,7 @@ function drawAgent(e) {
   // the swing arc goes down before the body so the blade reads as coming from
   // behind the character rather than being pasted over it
   if (e.sw) drawSwing(e);
+  if (e.pp) drawParry(e);
 
   ctx.save();
   ctx.translate(e.rx, e.ry);
@@ -3077,26 +3236,228 @@ function drawAgent(e) {
   ctx.restore();
 }
 
-let vignetteGrad = null, vignetteKey = '';
+/* ==================================================== INTERACTABLES
+   Chests and the people standing next to them. Both use the same prompt, and
+   the prompt only appears when you are close enough to actually press it —
+   a hint you cannot act on is just noise on the floor. */
+function drawSpots() {
+  if (!S.snap || !S.snap.sp) return;
+  const me = S.ents.get(S.id);
+  for (const [i, type, x, y, used, locked, role] of S.snap.sp) {
+    const near = me && d2w(me.rx, me.ry, x, y) < 78 * 78;
+    ctx.save();
+    ctx.translate(x, y);
+
+    if (type === 'chest') {
+      const col = used ? '#5b6479' : locked ? '#5aa9ff' : '#e6b450';
+      if (!used) {
+        const g = ctx.createRadialGradient(0, 0, 3, 0, 0, 40);
+        g.addColorStop(0, col + '55'); g.addColorStop(1, col + '00');
+        ctx.fillStyle = g; ctx.beginPath(); ctx.arc(0, 0, 40, 0, TAU); ctx.fill();
+      }
+      ctx.imageSmoothingEnabled = false;
+      if (!Props.draw(ctx, used ? 'chest_open' : locked ? 'chest_shut' : 'chest_gold', 0, 0, 2.6)) {
+        ctx.strokeStyle = col; ctx.lineWidth = 2;
+        ctx.strokeRect(-16, -12, 32, 24);
+      }
+      ctx.imageSmoothingEnabled = true;
+      if (locked && !used) {
+        ctx.strokeStyle = '#5aa9ff'; ctx.lineWidth = 2;
+        ctx.beginPath(); ctx.arc(0, -26, 6, 0, TAU); ctx.stroke();
+        ctx.beginPath(); ctx.moveTo(-4, -26); ctx.lineTo(4, -26); ctx.stroke();
+      }
+    } else {
+      // an NPC: the Pixel Poem character art, with a talk marker over them
+      ctx.fillStyle = 'rgba(0,0,0,.4)';
+      ctx.beginPath(); ctx.ellipse(0, 16, 15, 6, 0, 0, TAU); ctx.fill();
+      ctx.imageSmoothingEnabled = false;
+      const sprite = { merchant: 'elder', smith: 'blade', oracle: 'pale_a',
+        quartermaster: 'ranger', wanderer: 'scout' }[role] || 'scout';
+      if (!Props.drawChar(ctx, sprite, 0, -6, 44, false, S.t + i)) {
+        ctx.fillStyle = '#8ec5ff';
+        ctx.beginPath(); ctx.arc(0, -6, 14, 0, TAU); ctx.fill();
+      }
+      ctx.imageSmoothingEnabled = true;
+      const bob = Math.sin(S.t * 3 + i) * 2;
+      ctx.fillStyle = '#e6b450';
+      ctx.font = '700 15px "Space Grotesk", sans-serif';
+      ctx.textAlign = 'center';
+      ctx.fillText(used ? '' : '!', 0, -34 + bob);
+    }
+
+    if (near && !(type === 'chest' && used)) {
+      ctx.font = '700 11px "Space Grotesk", sans-serif';
+      ctx.textAlign = 'center';
+      const label = type === 'chest' ? (locked ? 'E — unlock' : 'E — open') : 'E — talk';
+      ctx.fillStyle = 'rgba(0,0,0,.75)';
+      ctx.fillRect(-42, 22, 84, 17);
+      ctx.fillStyle = '#e8ecf4';
+      ctx.fillText(label, 0, 34);
+    }
+    ctx.restore();
+  }
+}
+const d2w = (ax, ay, bx, by) => { const dx = ax - bx, dy = ay - by; return dx * dx + dy * dy; };
+
+/* ========================================================= THE MINIMAP
+   Soul Knight draws the whole floor from the first step: squares for rooms,
+   rectangles for the halls, dark for unvisited, bright for where you are, an
+   icon for anything special. Revealing the topology up front is what turns a
+   floor into a routing decision instead of an exploration chore, and it is the
+   single biggest reason that game feels frictionless. Copied deliberately. */
+function drawMinimap() {
+  const A = S.arena;
+  if (!A || !A.rooms || !S.snap) return;
+  const PAD = 14, MW = 210, MH = 150;
+  const x0 = VW - MW - 16, y0 = 54;
+  const sx = (MW - PAD * 2) / A.w, sy = (MH - PAD * 2) / A.h;
+  const s = Math.min(sx, sy);
+  const ox = x0 + PAD + ((MW - PAD * 2) - A.w * s) / 2;
+  const oy = y0 + PAD + ((MH - PAD * 2) - A.h * s) / 2;
+
+  ctx.save();
+  ctx.fillStyle = 'rgba(9,11,16,.82)';
+  ctx.strokeStyle = 'rgba(255,255,255,.12)';
+  ctx.lineWidth = 1;
+  ctx.beginPath(); ctx.rect(x0, y0, MW, MH); ctx.fill(); ctx.stroke();
+
+  // corridors first, as the connective tissue between the room squares
+  ctx.strokeStyle = 'rgba(120,132,158,.5)';
+  ctx.lineWidth = 3;
+  for (const d of (A.doors || [])) {
+    const R = A.rooms[d.room];
+    if (!R) continue;
+    ctx.beginPath();
+    ctx.moveTo(ox + (R.x + R.w / 2) * s, oy + (R.y + R.h / 2) * s);
+    ctx.lineTo(ox + d.x * s, oy + d.y * s);
+    ctx.stroke();
+  }
+
+  const state = S.snap.rm || [];
+  for (const R of A.rooms) {
+    const st = state[R.id] || 0;
+    const cleared = st & 1, active = st & 2;
+    const info = S.catalog && S.catalog.rooms[R.kind];
+    const col = info ? info.color : '#c9d1e2';
+    const rx = ox + R.x * s, ry = oy + R.y * s, rw = R.w * s, rh = R.h * s;
+    // unvisited stays dim; cleared brightens; the live fight pulses
+    ctx.fillStyle = active ? 'rgba(226,72,63,.30)' : cleared ? 'rgba(120,132,158,.28)' : 'rgba(60,68,88,.35)';
+    ctx.fillRect(rx, ry, rw, rh);
+    ctx.strokeStyle = active ? '#e2483f' : cleared ? col : 'rgba(140,150,175,.55)';
+    ctx.lineWidth = active ? 2 : 1;
+    ctx.strokeRect(rx, ry, rw, rh);
+
+    // the icon is the whole point — you route by it
+    if (R.kind !== 'fight' && R.kind !== 'start') {
+      ctx.save();
+      ctx.translate(rx + rw / 2, ry + rh / 2);
+      ctx.scale(0.62, 0.62);
+      ctx.strokeStyle = col; ctx.fillStyle = col;
+      ctx.globalAlpha = cleared ? 0.5 : 1;
+      drawRoomIcon(ctx, info ? info.icon : 'swords', 0.62);
+      ctx.restore();
+      ctx.globalAlpha = 1;
+    }
+  }
+
+  // everyone in the squad, you brightest
+  for (const e of S.ents.values()) {
+    if (e.out) continue;
+    const info = S.players.get(e.id);
+    ctx.fillStyle = e.id === S.id ? '#fff' : (info && info.look ? info.look.trim : '#8ec5ff');
+    ctx.beginPath();
+    ctx.arc(ox + e.rx * s, oy + e.ry * s, e.id === S.id ? 3.4 : 2.6, 0, TAU);
+    ctx.fill();
+  }
+  ctx.restore();
+}
+
+/* An arrow at the edge of the screen pointing at wherever you should be going
+   next: the boss once the floor is open, the way down once it is dead. It only
+   shows when the target is off screen — an arrow pointing at something you can
+   already see is clutter. */
+function drawGuideArrow(ox, oy, z) {
+  const A = S.arena;
+  if (!A || !A.rooms || !S.snap) return;
+  let tx, ty, label, col;
+  if (S.snap.ex) {
+    tx = S.snap.ex[0]; ty = S.snap.ex[1]; label = 'THE WAY DOWN'; col = '#3fd6a8';
+  } else {
+    const boss = A.rooms.find(r => r.kind === 'boss');
+    if (!boss) return;
+    tx = boss.x + boss.w / 2; ty = boss.y + boss.h / 2;
+    label = 'VERITY'; col = '#ffd93b';
+  }
+  const sx = ox + tx * z, sy = oy + ty * z;
+  const m = 76;
+  if (sx > m && sx < VW - m && sy > m && sy < VH - m) return;   // already visible
+
+  const cx = VW / 2, cy = VH / 2;
+  const ang = Math.atan2(sy - cy, sx - cx);
+  const rx = Math.min(VW / 2 - 54, VH / 2 - 54);
+  const px = cx + Math.cos(ang) * rx, py = cy + Math.sin(ang) * rx;
+
+  ctx.save();
+  ctx.translate(px, py);
+  ctx.rotate(ang);
+  ctx.globalAlpha = 0.55 + 0.25 * Math.sin(S.t * 3);
+  ctx.fillStyle = col;
+  ctx.beginPath();
+  ctx.moveTo(16, 0); ctx.lineTo(-10, -10); ctx.lineTo(-5, 0); ctx.lineTo(-10, 10);
+  ctx.closePath(); ctx.fill();
+  ctx.restore();
+
+  ctx.save();
+  ctx.globalAlpha = 0.8;
+  ctx.font = '700 10px "Space Grotesk", sans-serif';
+  ctx.textAlign = 'center';
+  ctx.fillStyle = '#000';
+  ctx.fillText(label, px, py + 25);
+  ctx.fillStyle = col;
+  ctx.fillText(label, px, py + 24);
+  ctx.restore();
+}
+
+/* The vignette is the same picture every frame, so it is painted once into its
+   own canvas and blitted. Evaluating a full-screen radial gradient per pixel
+   per frame was the single most expensive thing on the screen — more than the
+   floor, the walls or every enemy in the room put together. */
+let vignetteCv = null, vignetteKey = '';
 function vignette() {
   const key = VW + 'x' + VH;
   if (key !== vignetteKey) {
-    vignetteGrad = ctx.createRadialGradient(VW / 2, VH / 2, Math.min(VW, VH) * .45, VW / 2, VH / 2, Math.max(VW, VH) * .85);
-    vignetteGrad.addColorStop(0, 'rgba(0,0,0,0)');
-    vignetteGrad.addColorStop(1, 'rgba(0,0,0,.5)');
+    vignetteCv = document.createElement('canvas');
+    vignetteCv.width = Math.max(1, VW | 0); vignetteCv.height = Math.max(1, VH | 0);
+    const g = vignetteCv.getContext('2d');
+    const gr = g.createRadialGradient(VW / 2, VH / 2, Math.min(VW, VH) * .45, VW / 2, VH / 2, Math.max(VW, VH) * .85);
+    gr.addColorStop(0, 'rgba(0,0,0,0)');
+    gr.addColorStop(1, 'rgba(0,0,0,.5)');
+    g.fillStyle = gr; g.fillRect(0, 0, VW, VH);
     vignetteKey = key;
   }
-  ctx.fillStyle = vignetteGrad; ctx.fillRect(0, 0, VW, VH);
+  ctx.drawImage(vignetteCv, 0, 0);
 
+  // the low-health pulse: same trick, baked once and faded with globalAlpha,
+  // because the one moment you cannot afford dropped frames is at 10% health
   const my = S.snap && S.snap.ps.find(p => p.id === S.id);
   if (my && !my.dn && my.hp / my.mhp < 0.35) {
+    if (hurtKey !== vignetteKey) {
+      hurtCv = document.createElement('canvas');
+      hurtCv.width = Math.max(1, VW | 0); hurtCv.height = Math.max(1, VH | 0);
+      const g = hurtCv.getContext('2d');
+      const r = g.createRadialGradient(VW / 2, VH / 2, Math.min(VW, VH) * .25, VW / 2, VH / 2, Math.max(VW, VH) * .7);
+      r.addColorStop(0, 'rgba(226,72,63,0)');
+      r.addColorStop(1, 'rgba(226,72,63,1)');
+      g.fillStyle = r; g.fillRect(0, 0, VW, VH);
+      hurtKey = vignetteKey;
+    }
     const a = (1 - (my.hp / my.mhp) / 0.35) * (.14 + .09 * Math.sin(S.t * 5));
-    const r = ctx.createRadialGradient(VW / 2, VH / 2, Math.min(VW, VH) * .25, VW / 2, VH / 2, Math.max(VW, VH) * .7);
-    r.addColorStop(0, 'rgba(226,72,63,0)');
-    r.addColorStop(1, `rgba(226,72,63,${a})`);
-    ctx.fillStyle = r; ctx.fillRect(0, 0, VW, VH);
+    ctx.globalAlpha = clamp(a, 0, 1);
+    ctx.drawImage(hurtCv, 0, 0);
+    ctx.globalAlpha = 1;
   }
 }
+let hurtCv = null, hurtKey = '';
 
 // every button gets a click, and the agent cards get a confirm tone
 document.addEventListener('click', (e) => {

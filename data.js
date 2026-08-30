@@ -327,17 +327,41 @@ const UNLOCKS = {
 };
 const UNLOCK_LIST = Object.values(UNLOCKS);
 
-/* ---------------------------------------------------------------- enemies */
+/* ---------------------------------------------------------------- enemies
+   Damage is deliberately high against the player's pool: five or six hits and
+   you are down, which is roughly where Soul Knight sits (its enemies do 1-5
+   against a single-digit health bar, so almost anything can two-shot you).
+   That is what makes a room tense rather than a chore.
+
+   The tax on hitting that hard is that every hit has to be one you could have
+   seen coming, so every ranged attack has a `wind`: a beat where the enemy
+   stops, plants, and draws an aim line before it fires. The whole difficulty
+   lives in that window. Take it away and this is unfair; leave it in and a
+   good player walks out of a room untouched.
+
+   `wind`  seconds of telegraph before a shot
+   `tell`  seconds of wind-up before a contact charge   */
 const ENEMIES = {
-  grunt:   { id: 'grunt',   hp: 42,  r: 15, speed: 92,  contact: 0,  fireCd: 1.7,  range: 560, keep: 300, bullet: { dmg: 11, speed: 340, r: 5 },  credits: 12, color: '#c05a5a' },
-  rusher:  { id: 'rusher',  hp: 34,  r: 13, speed: 205, contact: 16, fireCd: 0,    range: 0,   keep: 0,                                            credits: 10, color: '#e0703c' },
-  spitter: { id: 'spitter', hp: 62,  r: 18, speed: 48,  contact: 0,  fireCd: 2.3,  range: 640, keep: 420, spread: 3, bullet: { dmg: 10, speed: 300, r: 6 }, credits: 16, color: '#9c5ac0' },
-  drone:   { id: 'drone',   hp: 28,  r: 12, speed: 160, contact: 0,  fireCd: 0.85, range: 480, keep: 260, strafe: 1, bullet: { dmg: 7, speed: 400, r: 4 },  credits: 12, color: '#4fa3c7' },
-  brute:   { id: 'brute',   hp: 165, r: 26, speed: 74,  contact: 22, fireCd: 2.6,  range: 520, keep: 0,   bullet: { dmg: 18, speed: 260, r: 11 }, credits: 34, color: '#b8863c' },
-  // new, and they exist because the room types needed something to put in them
-  wisp:    { id: 'wisp',    hp: 30,  r: 12, speed: 190, contact: 12, fireCd: 0,    range: 0,   keep: 0,   phasing: 1,                              credits: 14, color: '#6fd6ff' },
-  cultist: { id: 'cultist', hp: 74,  r: 17, speed: 86,  contact: 0,  fireCd: 2.0,  range: 600, keep: 360, spread: 5, arc: 1, bullet: { dmg: 9, speed: 280, r: 6 }, credits: 20, color: '#a44fd0' },
-  revenant:{ id: 'revenant',hp: 120, r: 20, speed: 118, contact: 18, fireCd: 1.4,  range: 520, keep: 200, bullet: { dmg: 14, speed: 360, r: 7 },  credits: 30, color: '#d0c8b0' },
+  grunt:   { id: 'grunt',   hp: 44,  r: 15, speed: 96,  contact: 0,  fireCd: 1.9,  wind: 0.45, range: 560, keep: 300,
+             bullet: { dmg: 26, speed: 360, r: 6 },  credits: 12, color: '#c05a5a' },
+  rusher:  { id: 'rusher',  hp: 32,  r: 13, speed: 215, contact: 30, tell: 0.4,    range: 0,   keep: 0,
+             credits: 10, color: '#e0703c' },
+  spitter: { id: 'spitter', hp: 58,  r: 18, speed: 46,  contact: 0,  fireCd: 2.4,  wind: 0.55, range: 640, keep: 420,
+             spread: 3, bullet: { dmg: 18, speed: 320, r: 7 }, credits: 16, color: '#9c5ac0' },
+  drone:   { id: 'drone',   hp: 26,  r: 12, speed: 165, contact: 0,  fireCd: 1.15, wind: 0.28, range: 480, keep: 260,
+             strafe: 1, bullet: { dmg: 16, speed: 420, r: 5 },  credits: 12, color: '#4fa3c7' },
+  // The brute was a bullet sponge that also hurt to stand near, which is the
+  // worst combination there is: you could not kill it and you could not
+  // ignore it. It is now half the health, hits much harder, and announces
+  // every swing — a threat you read instead of a wall you chew through.
+  brute:   { id: 'brute',   hp: 96,  r: 26, speed: 82,  contact: 34, tell: 0.6,    fireCd: 2.9, wind: 0.75, range: 520, keep: 0,
+             bullet: { dmg: 32, speed: 300, r: 12 }, credits: 34, color: '#b8863c' },
+  wisp:    { id: 'wisp',    hp: 28,  r: 12, speed: 195, contact: 24, tell: 0.3,    range: 0,   keep: 0,
+             phasing: 1, credits: 14, color: '#6fd6ff' },
+  cultist: { id: 'cultist', hp: 68,  r: 17, speed: 88,  contact: 0,  fireCd: 2.2,  wind: 0.6,  range: 600, keep: 360,
+             spread: 5, arc: 1, bullet: { dmg: 20, speed: 300, r: 7 }, credits: 20, color: '#a44fd0' },
+  revenant:{ id: 'revenant',hp: 110, r: 20, speed: 122, contact: 22, tell: 0.35,   fireCd: 1.6, wind: 0.4, range: 520, keep: 200,
+             bullet: { dmg: 30, speed: 380, r: 8 },  credits: 30, color: '#d0c8b0' },
 };
 
 // Elites are a normal enemy with the dial turned up and a visible crown.

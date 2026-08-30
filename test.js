@@ -76,6 +76,41 @@ const wait = ms => new Promise(r => setTimeout(r, ms));
   await guest.waitForSelector('#screen-game.active', { timeout: 5000 });
   await wait(1200);
 
+  // --- the world itself: a floor is a map now, so photograph it as one
+  const goRoom = async (kind) => {
+    await host.evaluate(k => sendMsg({ t: 'tp', nextkind: k, hp: 9999 }), kind);
+    await wait(500);
+    const at = await host.evaluate(k => {
+      const R = S.arena.rooms.find(r => r.kind === k && !r.cleared) || S.arena.rooms.find(r => r.kind === k);
+      return R ? [Math.round(R.x + R.w / 2), Math.round(R.y + R.h / 2)] : null;
+    }, kind);
+    if (!at) throw new Error('no ' + kind + ' room on this floor');
+    for (const p of [host, guest]) await p.evaluate(xy => sendMsg({ t: 'tp', x: xy[0], y: xy[1], hp: 9999 }), at);
+    await wait(900);
+    return host.evaluate(() => (S.arena.rooms[S.me.rid] || {}).kind);
+  };
+  const clearRoom = async () => {
+    for (let i = 0; i < 10; i++) {
+      await host.evaluate(() => { sendMsg({ t: 'tp', killall: 1, hp: 9999 }); if (S.snap.boss) sendMsg({ t: 'tp', killboss: 1 }); });
+      await wait(450);
+      const done = await host.evaluate(() => !S.snap.es.length && !S.snap.boss);
+      if (done) break;
+    }
+    await wait(400);
+  };
+  // clear any protocol picker so it does not cover later screenshots
+  const takeProtocol = async () => {
+    for (const p of [host, guest]) {
+      await p.evaluate(() => { if (S.me && S.me.ch) sendMsg({ t: 'choose', id: S.me.ch[0].id }); });
+    }
+    await wait(350);
+  };
+
+  // you start in a quiet room now, so walk into a fight before shooting at it
+  const fightKind = await goRoom('fight');
+  console.log('walked into:', fightKind);
+  await wait(900);
+
   // move + shoot so the fight screenshot has something happening
   await host.mouse.move(900, 400);
   await host.keyboard.down('KeyD');
@@ -87,7 +122,8 @@ const wait = ms => new Promise(r => setTimeout(r, ms));
 
   const state = await host.evaluate(() => ({
     arena: !!S.arena, ents: S.ents.size, enemies: S.enemies.size,
-    hp: S.snap.ps.find(p => p.id === S.id).hp, room: S.roomIdx, phase: S.phase,
+    hp: S.snap.ps.find(p => p.id === S.id).hp,
+    floor: S.floorIdx, rooms: S.arena.rooms.length, room: S.me.rid, phase: S.phase,
   }));
   console.log('fight state:', state);
   if (!state.arena) throw new Error('no arena');
@@ -95,38 +131,59 @@ const wait = ms => new Promise(r => setTimeout(r, ms));
   if (state.enemies === 0) throw new Error('no enemies spawned');
   await host.screenshot({ path: 'shot-fight.png' }); log('fight shot done');
 
-  // --- walk the squad to the boss room
-  const advance = async () => {
-    const idx = await host.evaluate(() => S.roomIdx);
-    await host.evaluate(() => sendMsg({ t: 'tp', killall: 1 }));
-    await wait(500);
-    const target = await host.evaluate(() => (S.snap.po[0] || null));
-    if (!target) throw new Error('no doors after clearing');
-    for (const p of [host, guest]) {
-      await p.evaluate(([x, y]) => sendMsg({ t: 'tp', x, y }), [target[0], target[1]]);
-    }
-    for (let i = 0; i < 30; i++) {
-      const now = await host.evaluate(() => S.roomIdx);
-      if (now !== idx) return;
-      await host.evaluate(([x, y]) => sendMsg({ t: 'tp', x, y }), [target[0], target[1]]);
-      await wait(300);
-    }
-    throw new Error('failed to advance a room');
-  };
-  // clear any protocol picker so it does not cover later screenshots
-  const takeProtocol = async () => {
-    for (const p of [host, guest]) {
-      await p.evaluate(() => { if (S.me && S.me.ch) sendMsg({ t: 'choose', id: S.me.ch[0].id }); });
-    }
-    await wait(350);
-  };
-  // four slots to a floor now, so the boss is at index 4 — walk until VERITY
-  // is actually in the room rather than counting doors
-  let guard = 0;
-  while (!(await host.evaluate(() => !!(S.snap && S.snap.boss)))) {
-    log('advancing from room', await host.evaluate(() => S.roomIdx));
-    await advance(); await takeProtocol();
-    if (++guard > 8) throw new Error('never reached the boss');
+  const sealed = await host.evaluate(() => S.snap.dr.filter(Boolean).length);
+  console.log('doors sealed mid-fight:', sealed);
+  if (!sealed) throw new Error('a live room should have shut its doors');
+  await host.screenshot({ path: 'shot-doors.png' }); log('sealed-door shot done');
+
+  // the parry, mid-swing, with a shot coming in to catch
+  await host.evaluate(() => {
+    sendMsg({ t: 'i', k: 0, a: Math.PI });
+    sendMsg({ t: 'pa' });
+    sendMsg({ t: 'tp', hp: 9999, shotat: 0, shotdist: 85, shotspeed: 300 });
+  });
+  await wait(90);
+  await host.screenshot({ path: 'shot-parry.png' }); log('parry shot done');
+
+  await clearRoom();
+  await takeProtocol();
+
+  // a chest and someone to talk to
+  const treasure = await goRoom('treasure');
+  console.log('treasure room:', treasure);
+  await host.evaluate(() => {
+    const c = S.snap.sp.find(s => s[1] === 'chest' && s[7] === S.me.rid);
+    if (c) sendMsg({ t: 'tp', x: c[2], y: c[3] + 60 });
+  });
+  await wait(700);
+  await host.screenshot({ path: 'shot-chest.png' }); log('chest shot done');
+
+  await goRoom('shop');
+  await host.evaluate(() => {
+    const n = S.snap.sp.find(s => s[1] === 'npc' && s[7] === S.me.rid);
+    if (n) sendMsg({ t: 'tp', x: n[2], y: n[3] + 70 });
+    sendMsg({ t: 'buy' });
+  });
+  await wait(700);
+  await host.screenshot({ path: 'shot-npc.png' }); log('npc shot done');
+
+  // the whole floor, drawn from the minimap data, so the map itself is checked
+  const floorShape = await host.evaluate(() => ({
+    w: S.arena.w, h: S.arena.h, rooms: S.arena.rooms.length,
+    doors: S.arena.doors.length, kinds: S.arena.rooms.map(r => r.kind),
+  }));
+  console.log('floor:', floorShape);
+  if (floorShape.rooms < 6) throw new Error('floor is not a world: ' + floorShape.rooms);
+
+  // --- and on to VERITY, which sits at the far end of the floor
+  const bossAt = await host.evaluate(() => {
+    const R = S.arena.rooms.find(r => r.kind === 'boss');
+    return [Math.round(R.x + R.w / 2), Math.round(R.y + R.h / 2)];
+  });
+  for (let i = 0; i < 8; i++) {
+    for (const p of [host, guest]) await p.evaluate(xy => sendMsg({ t: 'tp', x: xy[0], y: xy[1], hp: 9999 }), bossAt);
+    await wait(600);
+    if (await host.evaluate(() => !!(S.snap && S.snap.boss))) break;
   }
   await wait(1400);
 

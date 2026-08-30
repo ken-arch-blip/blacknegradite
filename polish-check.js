@@ -57,7 +57,16 @@ const check = (label, cond, extra) => {
   await page.waitForSelector('#screen-game.active');
   await wait(1200);
 
-  check('music is on the combat track in a fight', await page.evaluate(() => Sfx.music.state) === 'combat',
+  // A run starts in a quiet room now, so walk into a fight before asking what
+  // the music is doing.
+  await page.evaluate(() => sendMsg({ t: 'tp', nextkind: 'fight', hp: 9999 }));
+  await wait(600);
+  await page.evaluate(() => {
+    const R = S.arena.rooms.find(r => r.kind === 'fight' && !r.cleared);
+    if (R) sendMsg({ t: 'tp', x: R.x + R.w / 2, y: R.y + R.h / 2, hp: 9999 });
+  });
+  await wait(1600);
+  check('music follows you into a fight', await page.evaluate(() => Sfx.music.state) === 'combat',
     await page.evaluate(() => Sfx.music.state));
 
   // ------------------------------------------------------------- hit stop
@@ -98,39 +107,36 @@ const check = (label, cond, extra) => {
   }, 500);
   await wait(900);
 
-  // The punch must never leave the room mid-frame: the whole-room framing is
-  // the read, so the pan is only ever allowed the slack the zoom created.
+  /* The camera follows you across a floor now instead of framing one room, so
+     the invariant changed with it: the view may never show anything outside
+     the world. A punch that zoomed *out* past the map edge, or a lead that
+     panned off it, would put a band of nothing where the floor should be —
+     the same class of bug as before, in the new camera's terms. */
   const cam = await page.evaluate(async () => {
     const A = S.arena;
     const box = () => {
       const v = S.view;
-      return { z: S.zoom, l: v.ox, r: v.ox + A.w * v.z, t: v.oy, b: v.oy + A.h * v.z };
+      return { z: S.zoom, l: -v.ox / v.z, t: -v.oy / v.z, r: (VW - v.ox) / v.z, b: (VH - v.oy) / v.z };
     };
-    // the baseline is only meaningful once the previous punch has let go
     for (let i = 0; i < 400 && S.zoom !== 1; i++) await new Promise(r => requestAnimationFrame(r));
-    const rest = box();                       // the untouched whole-room framing
+    const rest = box();
     const frames = [];
     onEvent({ kind: 'bossin', name: 'VERITY', x: 400, y: 400 });
     for (let i = 0; i < 90; i++) {
       await new Promise(r => requestAnimationFrame(r));
       frames.push(box());
     }
-    return { rest, frames, w: VW, h: VH, zoomed: Math.max(...frames.map(f => f.z)) };
+    return { rest, frames, world: { w: A.w, h: A.h }, zoomed: Math.max(...frames.map(f => f.z)) };
   });
   check('a boss entrance punches the camera in', cam.zoomed > 1.02, cam.zoomed);
-  // Zooming in must only ever grow the room past the frame edges. If any edge
-  // moved *inward* the pan let go of the room and opened a gap where the floor
-  // used to be — which is exactly the class of bug that broke this renderer
-  // once before.
-  const gap = cam.frames.find(f => f.z > 1.001 && (
-    f.l > cam.rest.l + 0.5 || f.r < cam.rest.r - 0.5 ||
-    f.t > cam.rest.t + 0.5 || f.b < cam.rest.b - 0.5));
-  check('the pan never opens a gap at the room edge', !gap, gap && { gap, rest: cam.rest });
+  const off = cam.frames.find(f =>
+    f.l < -0.5 || f.t < -0.5 || f.r > cam.world.w + 0.5 || f.b > cam.world.h + 0.5);
+  check('the camera never looks off the edge of the world', !off, off && { off, world: cam.world });
   check('zoom stays sane', cam.frames.every(f => f.z >= 1 && f.z <= 1.25));
 
   await wait(3600);
   const settled = await page.evaluate(() => S.zoom);
-  check('the camera settles back to the room fit', settled === 1, settled);
+  check('the camera settles back out of the punch', settled === 1, settled);
 
   // ------------------------------------------------------- music crossfade
   // Never a cut. Both tracks have to be audible at once mid-fade — that is the

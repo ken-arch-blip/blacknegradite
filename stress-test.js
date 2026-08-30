@@ -6,6 +6,7 @@ const WebSocket = require('ws');
 
 const URL = process.env.WSURL || 'ws://localhost:3000';
 const wait = ms => new Promise(r => setTimeout(r, ms));
+const rnd = (a, b) => a + Math.random() * (b - a);
 const CLASSES = ['grunt', 'swift', 'heavy', 'reaver'];
 // two of the four swing steel, so the stress covers both weapon paths
 const WEAPONS = ['classic', 'shortblade', 'classic', 'shortblade'];
@@ -20,7 +21,7 @@ function client(name, cls, wep) {
     c.bytes += d.length; c.msgs++;
     let m; try { m = JSON.parse(d); } catch (e) { c.errors.push('bad json'); return; }
     if (m.t === 'joined') { c.id = m.id; c.code = m.code; }
-    else if (m.t === 'room') c.room = m;
+    else if (m.t === 'floor') c.floor = m;
     else if (m.t === 's') { c.snap = m; if (m.ev) c.evs += m.ev.length; }
     else if (m.t === 'ev') c.evs++;
     else if (m.t === 'runover') c.over = m;
@@ -67,7 +68,8 @@ const check = (label, cond, extra) => {
 
   a.send({ t: 'start' });
   await wait(900);
-  check('run started', !!a.room);
+  check('run started', !!a.floor && a.floor.arena.rooms.length >= 6,
+    a.floor && a.floor.arena.rooms.length);
 
   // --- everyone holds fire, spams Q and F, and wanders
   let ticking = true;
@@ -85,24 +87,27 @@ const check = (label, cond, extra) => {
   const t0 = Date.now();
   const bytes0 = cs.reduce((s, c) => s + c.bytes, 0);
 
-  // ride through several rooms including the boss
-  for (let room = 0; room < 5; room++) {
+  /* March the squad across the floor: pick an uncleared room, all four walk in
+     together, fight, move on. That is the shape of a real run now — four
+     players in one room while the rest of a 3000px floor is still streaming
+     doors, spots and room state in every snapshot. */
+  const rooms = () => (a.floor ? a.floor.arena.rooms : []);
+  for (let hop = 0; hop < 5; hop++) {
+    const R = rooms().find(r => !r.cleared && r.kind !== 'start') || rooms().find(r => r.kind === 'boss');
+    if (!R) break;
+    for (const c of cs) c.send({ t: 'tp', x: R.x + R.w / 2 + rnd(-60, 60), y: R.y + R.h / 2 + rnd(-60, 60), hp: 200 });
     const deadline = Date.now() + 9000;
     while (Date.now() < deadline) {
       await wait(700);
+      cs.forEach(c => c.send({ t: 'tp', hp: 200 }));
       if (a.snap && a.snap.ph !== 'fight') break;
     }
-    // heal everyone so the run does not end early, then move on
-    cs.forEach(c => c.send({ t: 'tp', hp: 200 }));
     a.send({ t: 'tp', killall: 1 });
     if (a.snap && a.snap.boss) a.send({ t: 'tp', killboss: 1 });
     await wait(700);
     a.send({ t: 'tp', killall: 1 });
-    await wait(600);
-    const po = a.snap && a.snap.po[0];
-    if (!po) break;
-    for (const c of cs) c.send({ t: 'tp', x: po[0], y: po[1] });
-    await wait(1200);
+    await wait(700);
+    R.cleared = 1;    // the local copy, so the next hop picks a different room
     for (const c of cs) if (c.me() && c.me().ch) c.send({ t: 'choose', id: c.me().ch[0].id });
     await wait(300);
   }

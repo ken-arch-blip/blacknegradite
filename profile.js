@@ -28,33 +28,32 @@ const wait = ms => new Promise(r => setTimeout(r, ms));
     requestAnimationFrame(t);
   });
 
-  // walk to VERITY
-  const advance = async () => {
-    const idx = await page.evaluate(() => S.roomIdx);
-    await page.evaluate(() => sendMsg({ t: 'tp', killall: 1 }));
+  // walk to VERITY. The boss sits in a room at the far end of the floor, so
+  // this is a position to walk to rather than a chain of doors to open.
+  const bossAt = await page.evaluate(() => {
+    const R = S.arena.rooms.find(r => r.kind === 'boss');
+    return [Math.round(R.x + R.w / 2), Math.round(R.y + R.h / 2)];
+  });
+  for (let i = 0; i < 10; i++) {
+    await page.evaluate(xy => sendMsg({ t: 'tp', x: xy[0], y: xy[1], hp: 99999 }), bossAt);
+    await page.evaluate(() => { if (S.me && S.me.ch) sendMsg({ t: 'choose', id: S.me.ch[0].id }); });
     await wait(500);
-    const target = await page.evaluate(() => (S.snap.po[0] || null));
-    for (let i = 0; i < 25; i++) {
-      if ((await page.evaluate(() => S.roomIdx)) !== idx) return;
-      await page.evaluate(([x, y]) => sendMsg({ t: 'tp', x, y }), [target[0], target[1]]);
-      await page.evaluate(() => { if (S.me && S.me.ch) sendMsg({ t: 'choose', id: S.me.ch[0].id }); });
-      await wait(300);
-    }
-    throw new Error('stuck');
-  };
-  let g = 0;
-  // walk until VERITY is in the room; a floor is four slots plus the boss now
-  while (!(await page.evaluate(() => !!(S.snap && S.snap.boss))) && g++ < 9) await advance();
+    if (await page.evaluate(() => !!(S.snap && S.snap.boss))) break;
+  }
+  if (!(await page.evaluate(() => !!(S.snap && S.snap.boss)))) throw new Error('never reached VERITY');
   await wait(1200);
 
-  await page.evaluate(() => sendMsg({ t: 'tp', bosshp: 0.2, hp: 99999 }));
+  await page.evaluate(() => sendMsg({ t: 'tp', bosshp: 0.25, hp: 99999 }));
   await page.mouse.move(700, 300);
   await page.mouse.down();
 
   const measure = async (label, skip) => {
     await page.evaluate((s) => { window.__DBG.skip = s; }, skip);
-    // keep the room full of bullets
-    const spin = setInterval(() => page.evaluate(() => sendMsg({ t: 'tp', bossstate: 'spiral' })).catch(() => {}), 300);
+    // Keep the room full of bullets — and keep VERITY alive while doing it, or
+    // the profile ends up measuring an empty room and calling it a frame rate.
+    const spin = setInterval(() => page.evaluate(() => {
+      sendMsg({ t: 'tp', bossstate: 'spiral', bosshp: 0.25, hp: 99999 });
+    }).catch(() => {}), 300);
     await wait(700);
     const r = await page.evaluate(async () => {
       const t0 = performance.now(); const f0 = window.__frames;

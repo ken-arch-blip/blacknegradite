@@ -30,42 +30,35 @@ const URL = process.env.URL || 'http://localhost:3000';
   await p.waitForSelector('#screen-game.active');
   await wait(1200);
 
-  const hop = async (kind) => {
+  /* Rooms are places on a map now: name the kind, then walk there. The test
+     hook renames the nearest uncleared room, which is the only way to get a
+     Vault and a Forge on the same floor reliably. */
+  const goRoom = async (kind) => {
     await p.evaluate(k => sendMsg({ t: 'tp', nextkind: k, hp: 9999, keys: 2, tokens: 2, credits: 6000 }), kind);
-    for (let i = 0; i < 4; i++) {
-      await p.evaluate(() => { sendMsg({ t: 'tp', killall: 1 }); if (S.snap.boss) sendMsg({ t: 'tp', killboss: 1 }); });
-      await wait(500);
-      const po = await p.evaluate(() => S.snap.po[0] || null);
-      if (!po) break;
-      const before = await p.evaluate(() => S.roomIdx);
-      for (let j = 0; j < 25; j++) {
-        await p.evaluate(([x,y]) => sendMsg({ t: 'tp', x, y }), [po[0], po[1]]);
-        await wait(280);
-        if ((await p.evaluate(() => S.roomIdx)) !== before) break;
-      }
-      await wait(600);
-      if ((await p.evaluate(() => S.snap.kd)) === kind) break;
-      await p.evaluate(k => sendMsg({ t: 'tp', nextkind: k, hp: 9999 }), kind);
-    }
-    return p.evaluate(() => S.snap.kd);
+    await wait(500);
+    const at = await p.evaluate(k => {
+      const R = S.arena.rooms.find(r => r.kind === k && !r.cleared) || S.arena.rooms.find(r => r.kind === k);
+      return R ? [Math.round(R.x + R.w / 2), Math.round(R.y + R.h / 2)] : null;
+    }, kind);
+    if (!at) return null;
+    await p.evaluate(xy => sendMsg({ t: 'tp', x: xy[0], y: xy[1], hp: 9999 }), at);
+    await wait(900);
+    return p.evaluate(() => (S.arena.rooms[S.me.rid] || {}).kind);
   };
 
   for (const kind of ['treasure', 'forge', 'curse', 'vault', 'shop', 'rest']) {
-    const got = await hop(kind);
-    // stand in the middle so the dressing is in frame
-    await p.evaluate(() => sendMsg({ t: 'tp', x: S.arena.w / 2, y: S.arena.h * 0.66, hp: 9999 }));
-    await wait(700);
+    const got = await goRoom(kind);
+    await wait(500);
     await p.screenshot({ path: `shot-room-${kind}.png` });
     console.log(`${kind} -> ${got}`);
   }
 
-  // and a doorway shot: three coloured doors side by side
-  await p.evaluate(() => { sendMsg({ t: 'tp', killall: 1 }); });
-  await wait(700);
-  await p.evaluate(() => sendMsg({ t: 'tp', x: S.arena.w / 2, y: 260, hp: 9999 }));
-  await wait(700);
-  await p.screenshot({ path: 'shot-doors.png' });
-  console.log('doors:', await p.evaluate(() => S.snap.po.map(x => x[2])));
+  // and the map itself: stand in a fight room so the doors are shut behind you
+  await goRoom('fight');
+  await wait(800);
+  await p.screenshot({ path: 'shot-room-sealed.png' });
+  console.log('sealed doors:', await p.evaluate(() => S.snap.dr.filter(Boolean).length),
+    '| rooms:', await p.evaluate(() => S.arena.rooms.map(r => r.kind).join(',')));
   console.log('errors:', errs.slice(0, 6));
   await b.close();
   process.exit(errs.length ? 1 : 0);

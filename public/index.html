@@ -7,7 +7,7 @@
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@400;500;700&family=JetBrains+Mono:wght@400;700&display=swap" rel="stylesheet">
-<link rel="stylesheet" href="style.css?v=4">
+<link rel="stylesheet" href="style.css?v=6">
 <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'><circle cx='16' cy='16' r='13' fill='%23ffd93b'/><circle cx='11' cy='13' r='2' fill='%23161008'/><circle cx='21' cy='13' r='2' fill='%23161008'/><path d='M10 19a6 6 0 0 0 12 0' stroke='%23161008' stroke-width='2' fill='none' stroke-linecap='round'/></svg>">
 </head>
 <body>
@@ -27,7 +27,7 @@
       </div>
       <div>
         <h1>BLACKMARK</h1>
-        <p class="tag">Four agents. Fourteen rooms. One thing at the end of every floor that will not stop smiling.</p>
+        <p class="tag">Build a runner. Walk a floor. One thing at the end of each one will not stop smiling.</p>
       </div>
     </header>
 
@@ -72,7 +72,8 @@
       <div class="howto-item"><b>R</b> reload</div>
       <div class="howto-item"><b>Q</b> ability</div>
       <div class="howto-item"><b>F</b> ultimate</div>
-      <div class="howto-item"><b>E</b> buy / interact</div>
+      <div class="howto-item"><b>E</b> open / talk / buy</div>
+      <div class="howto-item accent"><b>Space</b> parry — time it and it goes back</div>
       <div class="howto-item accent"><b>Stand by a downed ally</b> to pick them up</div>
     </div>
   </div>
@@ -204,6 +205,12 @@
         </div>
       </div>
       <div class="skills">
+        <button class="skill parry" id="skillParry" tabindex="-1">
+          <i class="sweep"></i>
+          <b class="key">SPC</b>
+          <span class="sk-name">Parry</span>
+          <em class="mono" id="parryCount">0</em>
+        </button>
         <button class="skill" id="skillAb" tabindex="-1">
           <i class="sweep"></i>
           <b class="key">Q</b>
@@ -229,6 +236,7 @@
       </div>
     </div>
 
+    <div id="talkBox" class="hidden"></div>
     <div id="feed"></div>
     <div id="banner"></div>
 
@@ -291,10 +299,10 @@
   </div>
 </div>
 
-<script src="pixelpoem.js?v=4"></script>
-<script src="weapons_art.js?v=4"></script>
-<script src="atlas.js?v=4"></script>
-<script src="audio.js?v=4"></script>
-<script src="client.js?v=4"></script>
+<script src="pixelpoem.js?v=6"></script>
+<script src="weapons_art.js?v=6"></script>
+<script src="atlas.js?v=6"></script>
+<script src="audio.js?v=6"></script>
+<script src="client.js?v=6"></script>
 </body>
 </html>

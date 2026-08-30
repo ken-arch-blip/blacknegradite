@@ -1,7 +1,7 @@
 {
   "name": "blackmark",
   "version": "1.0.0",
-  "description": "Top-down 2D melee extraction PvP. Grab loot, get out alive, survive the bounty on your head.",
+  "description": "Co-op top-down roguelite: build a character, walk a generated dungeon, parry what it throws at you.",
   "main": "server.js",
   "scripts": {
     "start": "node server.js",

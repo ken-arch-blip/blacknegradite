@@ -549,6 +549,31 @@ const Sfx = (() => {
         tone('square', 420, 190, t, 0.003, 0.06, 0.05);
       }
     },
+    /* Steel landing in something. A bullet hit is a click; this has to have
+       mass behind it, and it has to change with the weapon — a hammer and a
+       dagger connecting should not be the same event. */
+    meleeHit(kind, crit) {
+      if (!ok('meleeHit', 22)) return;
+      const t = ctx.currentTime;
+      const heavy = kind === 'warhammer' || kind === 'greataxe';
+      const light = kind === 'twinfangs' || kind === 'shortblade';
+      if (heavy) {
+        tone('sine', 150, 46, t, 0.004, 0.26, 0.30);
+        burst(t, 0.16, 0.22, 420, 0.8, 'lowpass');
+        burst(t, 0.05, 0.12, 1900, 2.5);
+      } else if (light) {
+        burst(t, 0.05, 0.15, 2600, 3);
+        tone('square', 520, 240, t, 0.002, 0.06, 0.09);
+      } else {
+        burst(t, 0.08, 0.18, 1500, 1.6);
+        tone('sine', 240, 90, t, 0.003, 0.11, 0.16);
+        tone('square', 700, 320, t, 0.002, 0.05, 0.06);
+      }
+      if (crit) {
+        tone('triangle', 1320, 1980, t + 0.01, 0.002, 0.16, 0.11);
+        burst(t + 0.01, 0.09, 0.12, 4200, 4, 'bandpass');
+      }
+    },
     kill() {
       if (!ok('kill', 40)) return;
       const t = ctx.currentTime;
@@ -647,6 +672,53 @@ const Sfx = (() => {
       tone('sawtooth', 311, 155, t + 0.05, 0.06, 1.0, 0.10, 12);   // tritone
     },
 
+    /* ----------------------------------------------------------- parry
+       Three sounds, and they have to be instantly distinguishable, because
+       they are the feedback on the only timing-critical input in the game.
+       A perfect parry rings — bright, metallic, pitched, with a rising tail.
+       A late one thuds. A whiff is a dull, short scrape you feel bad about. */
+    parryStart() {
+      if (!ok('parryStart', 40)) return;
+      const t = ctx.currentTime;
+      burst(t, 0.05, 0.05, 2200, 2.5, 'highpass');
+      tone('sine', 520, 700, t, 0.004, 0.05, 0.035);
+    },
+    parry(perfect) {
+      if (!ok('parry', 30)) return;
+      const t = ctx.currentTime;
+      if (perfect) {
+        // a struck bell plus a bright metallic scrape, then a rising tail
+        [1568, 2093, 3136].forEach((f, i) => {
+          tone('triangle', f, f, t + i * 0.008, 0.002, 0.42 - i * 0.08, 0.16 - i * 0.035);
+        });
+        tone('square', 880, 1760, t, 0.003, 0.09, 0.07);
+        burst(t, 0.06, 0.22, 5200, 5, 'bandpass');
+        burst(t + 0.04, 0.30, 0.08, 3000, 1.2);
+        tone('sine', 300, 1400, t + 0.05, 0.05, 0.28, 0.05);
+      } else {
+        tone('square', 420, 260, t, 0.003, 0.10, 0.11);
+        burst(t, 0.10, 0.14, 1400, 2, 'lowpass');
+      }
+    },
+    slice() {
+      if (!ok('slice', 45)) return;
+      const t = ctx.currentTime;
+      burst(t, 0.05, 0.09, 4200, 4, 'bandpass');
+      tone('sawtooth', 2200, 900, t, 0.002, 0.05, 0.035);
+    },
+    // an enemy planting to shoot: a short rising tick you learn to fear
+    aim() {
+      if (!ok('aim', 90)) return;
+      const t = ctx.currentTime;
+      tone('square', 300, 520, t, 0.004, 0.07, 0.035);
+    },
+    chest() {
+      if (!ok('chest', 200)) return;
+      const t = ctx.currentTime;
+      burst(t, 0.10, 0.16, 900, 1.5);
+      [784, 1046, 1318].forEach((f, i) => tone('triangle', f, f, t + 0.08 + i * 0.07, 0.01, 0.3, 0.11));
+    },
+
     // ------------------------------------------------------------ boss
     bossIn() {
       if (!ok('bossIn', 400)) return;
@@ -690,6 +762,13 @@ const Sfx = (() => {
       if (!ok('pickup', 60)) return;
       const t = ctx.currentTime;
       tone('triangle', 700, 1250, t, 0.006, 0.14, 0.12);
+    },
+    // sitting down at a fire: warm, slow, and unmistakably not a fight
+    heal() {
+      if (!ok('heal', 400)) return;
+      const t = ctx.currentTime;
+      [392, 523.25, 659.25].forEach((f, i) => tone('sine', f, f, t + i * 0.11, 0.04, 0.6, 0.10));
+      tone('triangle', 196, 392, t, 0.08, 0.7, 0.05);
     },
     coin() {
       if (!ok('coin', 60)) return;
