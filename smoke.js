@@ -37,7 +37,7 @@ const wait = ms => new Promise(r => setTimeout(r, ms));
   console.log('  start room:', st.snap.me.rid, '| pos', Math.round(me().x), Math.round(me().y));
 
   // walk into the nearest combat room and check it seals
-  const combat = F.arena.rooms.find(r => !['start', 'shop', 'treasure', 'forge', 'rest', 'curse', 'vault'].includes(r.kind));
+  const combat = F.arena.rooms.find(r => !['start', 'shop', 'treasure', 'forge', 'rest', 'curse', 'vault', 'boss'].includes(r.kind));
   send({ t: 'tp', x: combat.x + combat.w / 2, y: combat.y + combat.h / 2, hp: 9999 });
   await wait(1400);
   const sealed = st.snap.dr.filter(Boolean).length;

@@ -639,3 +639,65 @@ kbd{font-family:var(--mono);font-size:10px;letter-spacing:.1em;text-transform:up
 #talkBox b{display:block;font-size:9px;letter-spacing:.24em;color:var(--gold);margin-bottom:4px}
 #talkBox span{font-size:13px;color:var(--fg);line-height:1.45}
 @keyframes talkIn{from{opacity:0;transform:translateX(-50%) translateY(8px)}to{opacity:1;transform:translateX(-50%)}}
+
+/* The rally pool: health a blade can win back by staying in the fight, shown
+   as a ghost of the bar you just lost so the pressure to keep swinging is
+   visible rather than something you read about in a changelog. */
+.bar.hp b {
+  position: absolute; top: 0; bottom: 0; left: 0;
+  background: repeating-linear-gradient(90deg, rgba(226,72,63,.55) 0 4px, rgba(226,72,63,.22) 4px 8px);
+  width: 0; transition: width .12s linear;
+  pointer-events: none;
+}
+.bar.hp i { position: relative; }
+
+/* VERITY talking. Same box as the NPCs so there is one place on screen that
+   means "something said a thing", tinted by phase so you can hear it going. */
+#talkBox.verity { border-color: rgba(230,180,80,.55); }
+#talkBox.verity b { color: var(--gold); }
+#talkBox.verity.ph2 { border-color: rgba(226,140,63,.6); }
+#talkBox.verity.ph3 { border-color: rgba(226,72,63,.75); }
+#talkBox.verity.ph3 b { color: var(--blood-hot); }
+#talkBox.verity.ph3 span { letter-spacing: .04em; }
+
+/* A page of the archive. The only reading in the game, so it gets the middle
+   of the screen and it waits for you — you are always somewhere safe when one
+   turns up, because they come out of chests. */
+#noteBox {
+  position: absolute; left: 50%; top: 46%; transform: translate(-50%, -50%);
+  width: min(560px, 78vw); padding: 26px 30px 20px;
+  background: linear-gradient(180deg, rgba(20,17,12,.97), rgba(12,11,9,.97));
+  border: 1px solid rgba(230,180,80,.45);
+  box-shadow: 0 24px 70px rgba(0,0,0,.7), inset 0 1px 0 rgba(255,255,255,.05);
+  clip-path: polygon(14px 0, 100% 0, 100% calc(100% - 14px), calc(100% - 14px) 100%, 0 100%, 0 14px);
+  z-index: 40;
+}
+#noteBox h4 {
+  margin: 0 0 12px; font-size: 13px; letter-spacing: .18em; text-transform: uppercase;
+  color: var(--gold); font-weight: 700;
+}
+#noteBox p {
+  margin: 0 0 16px; font-size: 15px; line-height: 1.62; color: #ded6c6;
+}
+#noteBox em {
+  font-style: normal; font-size: 10px; letter-spacing: .2em; text-transform: uppercase;
+  color: rgba(255,255,255,.32);
+}
+
+/* The ledger. Found pages read; the rest are visible as gaps, because a
+   collection you cannot see the shape of is not a collection. */
+.ledger { display: grid; grid-template-columns: repeat(auto-fill, minmax(168px, 1fr)); gap: 8px; margin-bottom: 22px; }
+.lgcard {
+  position: relative; text-align: left; cursor: pointer;
+  padding: 10px 12px; min-height: 56px;
+  background: linear-gradient(180deg, rgba(24,26,33,.9), rgba(15,17,22,.9));
+  border: 1px solid rgba(255,255,255,.08);
+  clip-path: polygon(8px 0, 100% 0, 100% calc(100% - 8px), calc(100% - 8px) 100%, 0 100%, 0 8px);
+  color: inherit; font: inherit;
+}
+.lgcard:hover { border-color: rgba(230,180,80,.45); }
+.lgcard b { display: block; font-size: 11px; letter-spacing: .12em; text-transform: uppercase; color: var(--gold); }
+.lgcard span { display: block; margin-top: 4px; font-size: 10px; letter-spacing: .1em; color: rgba(255,255,255,.35); }
+.lgcard.locked { cursor: default; opacity: .42; }
+.lgcard.locked b { color: rgba(255,255,255,.42); }
+.lgcard.locked:hover { border-color: rgba(255,255,255,.08); }

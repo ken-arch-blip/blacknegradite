@@ -763,6 +763,14 @@ const Sfx = (() => {
       const t = ctx.currentTime;
       tone('triangle', 700, 1250, t, 0.006, 0.14, 0.12);
     },
+    // clawing health back mid-swing: a short bright upward figure, so it reads
+    // as a reward the moment it happens rather than as another hit landing
+    rally() {
+      if (!ok('rally', 90)) return;
+      const t = ctx.currentTime;
+      tone('triangle', 660, 990, t, 0.004, 0.13, 0.07);
+      tone('sine', 330, 495, t, 0.004, 0.16, 0.05);
+    },
     // sitting down at a fire: warm, slow, and unmistakably not a fight
     heal() {
       if (!ok('heal', 400)) return;

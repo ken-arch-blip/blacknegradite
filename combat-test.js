@@ -332,6 +332,11 @@ async function parrySweep() {
     A.rooms.filter(r => r.kind === 'boss').length === 1, A.rooms.filter(r => r.kind === 'boss').length);
   check('the floor has walls to collide with', A.walls.length > 4, A.walls.length);
   check('the world is dressed', A.dressing.length > 8, A.dressing.length);
+  check('the floor ships its tile grid', typeof A.grid === 'string' && A.grid.length > 40,
+    A.grid && A.grid.length);
+  check('there is open ground between the rooms', (A.opens || []).length > 0, (A.opens || []).length);
+  check('rooms are big enough to fight in',
+    A.rooms.every(r => r.w >= 600 && r.h >= 440), A.rooms.map(r => r.w + 'x' + r.h));
   check('there is something to interact with', a.snap.sp.length > 0,
     a.snap.sp.map(s => s[1] + (s[6] ? ':' + s[6] : '')));
   check('you start in the start room', a.kind() === 'start', a.kind());
@@ -393,6 +398,52 @@ async function parrySweep() {
   await clearHere(a, [b]);
   check('clearing the room unseals it', !a.snap.dr.some(Boolean), a.snap.dr.filter(Boolean).length);
   check('and it stays cleared', (a.snap.rm[fightRoom] & 1) === 1, a.snap.rm[fightRoom]);
+
+  /* ---- melee has to be able to walk into the room. The whole kit is about
+     surviving the approach: a tougher frame, a cut on damage taken while
+     committed, and health you win back by hitting things rather than by
+     retreating. */
+  await goTo([a, b], 'fight');
+  await wait(700);
+  a.send({ t: 'tp', wep: 'katana', hp: 9999 });
+  await wait(500);
+  const meleeHp = a.self().mhp;
+  a.send({ t: 'tp', wep: 'classic', hp: 9999 });
+  await wait(500);
+  check('a blade carries a tougher frame than a gun', meleeHp > a.self().mhp,
+    { melee: meleeHp, gun: a.self().mhp });
+
+  a.send({ t: 'tp', wep: 'katana' });
+  await wait(400);
+  if (!a.snap.es.length) { await goTo([a, b], 'fight'); await wait(900); }
+  // Take a hit on the health bar, then win it back by swinging. Shield first
+  // is the whole armour rule, so the shield has to be down for a shot to reach
+  // health at all — rally is about health, not about plate.
+  a.send({ t: 'tp', hp: Math.round(a.self().mhp * 0.6), shield: 0 });
+  await wait(250);
+  a.ev.length = 0;
+  a.send({ t: 'tp', shotat: 0, shotdist: 40, shotspeed: 400, shotdmg: 24 });
+  await wait(600);
+  const hurt = a.self().hp;
+  check('the rally pool fills when you are hit', a.me().ral > 0, a.me().ral);
+  for (let i = 0; i < 24 && a.snap.es.length; i++) {
+    const e = a.snap.es[0];
+    a.send({ t: 'tp', x: e[2] - 30, y: e[3] });
+    a.send({ t: 'i', k: 16, a: 0 });
+    await wait(110);
+  }
+  a.send({ t: 'i', k: 0, a: 0 });
+  await wait(300);
+  check('and swinging takes it back', a.self().hp > hurt || a.saw('rally') > 0,
+    { was: hurt, now: a.self().hp, rallies: a.saw('rally'), hits: a.saw('melee') });
+  await clearHere(a, [b]);
+
+  // ---- the story reaches the player
+  check('the archive ships with the catalog',
+    a.catalog.lore && a.catalog.lore.notes.length >= 12 && a.catalog.lore.floors.length === 3,
+    a.catalog.lore && [a.catalog.lore.notes.length, a.catalog.lore.floors.length]);
+  check('every page has a title and a body',
+    a.catalog.lore.notes.every(n => n.id && n.title && n.text.length > 40));
 
   // ---- the quiet rooms. Each one renames the room the squad is standing in,
   // so the whole set fits on one floor instead of eating a slot apiece.
@@ -506,6 +557,8 @@ async function parrySweep() {
     a.send({ t: 'buy' });
     await wait(400);
     check('an NPC has something to say', a.saw('talk') > 0, a.saw('talk'));
+    const said = a.ev.filter(e => e.kind === 'talk');
+    check('and says who is saying it', said.length && !!said[0].who, said[0]);
   } else console.log('SKIP  no NPC on this floor');
 
   // ---- the boss sits at the far end, and the way down only opens after it

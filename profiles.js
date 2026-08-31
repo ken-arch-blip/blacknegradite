@@ -57,7 +57,10 @@ function touch() {
 const validId = id => typeof id === 'string' && /^[A-Za-z0-9_-]{8,64}$/.test(id);
 
 function blank() {
-  return { marks: 0, unlocks: {}, runs: 0, wins: 0, bestRoom: 0, kills: 0 };
+  // `notes` is the ledger: the lore you have actually found. It survives death
+  // along with marks, because what you carry back out of a failed run should
+  // include what you learned in it.
+  return { marks: 0, unlocks: {}, runs: 0, wins: 0, bestRoom: 0, kills: 0, notes: [] };
 }
 
 function get(pid) {
@@ -92,6 +95,18 @@ function award(pid, { rooms = 0, bosses = 0, won = false, kills = 0 } = {}) {
 
 function levelOf(profile, id) { return profile.unlocks[id] || 0; }
 
+/* Record a note as found. Returns null if this profile already had it, so the
+   caller can roll again rather than handing out a duplicate. */
+function addNote(pid, noteId) {
+  if (!validId(pid) || typeof noteId !== 'string') return null;
+  const p = get(pid);
+  if (!Array.isArray(p.notes)) p.notes = [];
+  if (p.notes.includes(noteId)) return null;
+  p.notes.push(noteId);
+  touch();
+  return p;
+}
+
 function costOf(id, nextLevel) {
   const u = UNLOCKS[id];
   if (!u) return null;
@@ -122,6 +137,7 @@ function view(profile) {
     runs: profile.runs,
     wins: profile.wins,
     bestRoom: profile.bestRoom,
+    notes: profile.notes || [],
   };
 }
 
@@ -130,4 +146,4 @@ function flush() { if (dirty) { dirty = false; save(); } }
 load();
 process.on('exit', flush);
 
-module.exports = { get, award, buy, view, levelOf, costOf, flush };
+module.exports = { get, award, buy, view, levelOf, costOf, addNote, flush };

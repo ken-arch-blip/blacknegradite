@@ -280,8 +280,10 @@ function handle(m) {
       break;
     case 'profile':
       S.profile = m.p;
-      renderArmoury();
-      buildCreator();
+      // a note found mid-run updates the profile; rebuilding the whole lobby
+      // and the character creator underneath a live fight is wasted work
+      if (!$('screen-game').classList.contains('active')) { renderArmoury(); buildCreator(); }
+      else renderLedger();
       if (m.bought) { notify(`<b>${esc(m.bought)}</b> acquired`, 'gold'); Sfx.coin(); }
       if (m.gained) showMarksGain(m.gained);
       break;
@@ -680,8 +682,35 @@ function importCharacter(file) {
   r.readAsText(file);
 }
 
+/* The ledger: every page in the archive, with the ones you have found
+   readable and the rest showing as gaps. Seeing how much is missing is the
+   reason to open another chest. */
+function renderLedger() {
+  const wrap = $('ledger');
+  if (!wrap || !S.catalog || !S.catalog.lore) return;
+  const notes = S.catalog.lore.notes || [];
+  const found = new Set((S.profile && S.profile.notes) || []);
+  $('ledgerCount').textContent = found.size;
+  $('ledgerTotal').textContent = 'of ' + notes.length;
+  const floors = S.catalog.lore.floors || [];
+  wrap.innerHTML = notes.map((n, i) => {
+    const has = found.has(n.id);
+    const where = floors[n.floor] ? floors[n.floor].name : '';
+    return `<button type="button" class="lgcard${has ? '' : ' locked'}" data-note="${esc(n.id)}">
+      <b>${has ? esc(n.title) : 'Page ' + (i + 1)}</b>
+      <span>${has ? esc(where) : 'not found'}</span></button>`;
+  }).join('');
+  wrap.querySelectorAll('.lgcard:not(.locked)').forEach(el => {
+    el.addEventListener('click', () => {
+      const n = notes.find(x => x.id === el.dataset.note);
+      if (n) showNote(n);
+    });
+  });
+}
+
 function renderArmoury() {
   if (!S.catalog || !S.catalog.unlocks) return;
+  renderLedger();
   $('marksCount').textContent = S.profile.marks;
   const p = S.profile;
   $('profileLine').textContent = p.runs
@@ -723,13 +752,44 @@ let talkTimer = null;
 function showTalk(m) {
   const el = $('talkBox');
   if (!el) return;
-  const who = { merchant: 'MERCHANT', smith: 'SMITH', oracle: 'ORACLE',
-    quartermaster: 'QUARTERMASTER', wanderer: 'WANDERER' }[m.role] || 'SOMEONE';
+  const who = m.who || 'SOMEONE';
+  el.className = '';
   el.innerHTML = `<b>${esc(who)}</b><span>${esc(m.line)}</span>`;
-  el.classList.remove('hidden');
   clearTimeout(talkTimer);
-  talkTimer = setTimeout(() => el.classList.add('hidden'), m.gave ? 5200 : 4200);
+  talkTimer = setTimeout(() => el.classList.add('hidden'), m.gave ? 5200 : 4600);
   Sfx.ui();
+}
+
+/* VERITY in the same box, in its own colour. It talks while it is fighting
+   you, so the line has to be readable at a glance and gone before it matters. */
+function showVerity(m) {
+  const el = $('talkBox');
+  if (!el) return;
+  el.className = 'verity ph' + (m.ph || 1);
+  el.innerHTML = `<b>VERITY</b><span>${esc(m.line)}</span>`;
+  clearTimeout(talkTimer);
+  talkTimer = setTimeout(() => el.classList.add('hidden'), 4600);
+}
+
+/* A page of the archive. This one does stop you — it is the only reading in
+   the game and it is always found somewhere already safe, in a chest you had
+   to walk to and open. It closes on any key or click. */
+function showNote(m) {
+  const el = $('noteBox');
+  if (!el) return;
+  el.innerHTML = `<h4>${esc(m.title)}</h4><p>${esc(m.text)}</p><em>press anything</em>`;
+  el.classList.remove('hidden');
+  Sfx.uiBig();
+  const close = () => {
+    el.classList.add('hidden');
+    window.removeEventListener('keydown', close, true);
+    window.removeEventListener('mousedown', close, true);
+  };
+  setTimeout(() => {
+    window.addEventListener('keydown', close, true);
+    window.addEventListener('mousedown', close, true);
+  }, 240);
+  setTimeout(close, 14000);
 }
 
 let notifyTimer = null;
@@ -823,9 +883,11 @@ function applySnapshot(m) {
      carry the last known copy forward. Everything downstream can keep reading
      them off the snapshot as though they arrived every frame. */
   if (m.rm) S.wRm = m.rm; else m.rm = S.wRm || [];
+  const doorsChanged = !!m.dr;
   if (m.dr) S.wDr = m.dr; else m.dr = S.wDr || [];
   if (m.sp) S.wSp = m.sp; else m.sp = S.wSp || [];
   S.snap = m; S.me = m.me; S.phase = m.ph;
+  if (doorsChanged) rebuildCollision();
 
   // players
   const seen = new Set();
@@ -946,6 +1008,9 @@ function updateHUD(m) {
   if (my) {
     $('hpFill').style.width = clamp((my.hp / my.mhp) * 100, 0, 100) + '%';
     $('hpTxt').textContent = my.hp;
+    // the rally pool sits on the bar just past your current health
+    const ral = (me && me.ral) || 0;
+    $('hpRally').style.width = clamp(((my.hp + ral) / my.mhp) * 100, 0, 100) + '%';
     $('shFill').style.width = clamp((my.sh / Math.max(1, my.msh)) * 100, 0, 100) + '%';
     $('shTxt').textContent = my.sh;
     const ball = $('agentBall');
@@ -1104,6 +1169,13 @@ function onEvent(m) {
     case 'bought': addFeed(`bought <b>${esc(m.name)}</b>`, 'gold'); Sfx.coin(); break;
     case 'nope': addFeed(m.m, 'blood'); Sfx.dry(); break;
     case 'note': addFeed(m.m, 'jade'); break;
+    // health won back by staying in the fight
+    case 'rally':
+      if (S.floaters.length < MAX_FLOATERS) {
+        S.floaters.push({ x: m.x, y: m.y - 26, text: '+' + m.v, color: '#3fd6a8', life: 0.7, vy: -60 });
+      }
+      if (m.id === S.id) { burst(m.x, m.y, '#3fd6a8', 8, 70); Sfx.rally(); }
+      break;
     // sitting down by the fire: green motes and a soft chime, once per room
     case 'rest':
       if (m.id === S.id) { addFeed('The fire takes the edge off', 'jade'); Sfx.heal(); }
@@ -1139,6 +1211,10 @@ function onEvent(m) {
     case 'chestrap': S.shake = Math.max(S.shake, 14); Sfx.dry(); addFeed('the chest was <b>bait</b>', 'blood'); break;
     case 'npcgave': burst(m.x, m.y, '#8ec5ff', 18, 150); Sfx.pickup(); break;
     case 'talk': showTalk(m); break;
+    case 'verity': showVerity(m); break;
+    case 'note-found': showNote(m); break;
+    case 'notefx': burst(m.x, m.y, '#e6b450', 18, 120); break;
+    case 'floorline': addFeed(esc(m.text), 'gold'); break;
     case 'sealed': Sfx.door(); addFeed('the doors <b>lock</b>', 'blood'); break;
     case 'doors': if (!m.shut) Sfx.door(); break;
     case 'roomstate': break;
@@ -1418,30 +1494,64 @@ let bakesThisFrame = 0;
    lets the chunk baker skip them — about two thirds of the tile draws in a
    chunk, which is most of the frame-time spike when a new region comes into
    view. */
-let wallMask = null, maskW = 0, maskH = 0;
+/* The tile grid, unpacked from the floor message. It is the truth about what
+   is solid — the merged rectangles are only a convenience for collision — and
+   both the wall renderer and the "don't bother drawing floor nobody can see"
+   skip read it. */
+function unpackGrid(str, tw, th) {
+  const out = new Uint8Array(tw * th);
+  if (!str) return out;
+  let v = str.charCodeAt(0) === 49 ? 1 : 0, i = 0;
+  const parts = str.slice(1).split(',');
+  for (let k = 0; k < parts.length; k++) {
+    const n = parseInt(parts[k], 36);
+    for (let j = 0; j < n && i < out.length; j++) out[i++] = v;
+    v ^= 1;
+  }
+  return out;
+}
 function buildWallMask() {
   const A = S.arena;
-  if (!A) { wallMask = null; return; }
-  const G = 32;
-  maskW = Math.ceil(A.w / G) + 1;
-  maskH = Math.ceil(A.h / G) + 1;
-  wallMask = new Uint8Array(maskW * maskH);
-  for (const w of (A.walls || [])) {
-    // round inward: a tile only counts as hidden if the wall covers all of it,
-    // or a rect that stops mid-tile would punch a hole in the floor
-    const x0 = Math.ceil(w.x / G), x1 = Math.floor((w.x + w.w) / G);
-    const y0 = Math.ceil(w.y / G), y1 = Math.floor((w.y + w.h) / G);
-    for (let ty = Math.max(0, y0); ty < Math.min(maskH, y1); ty++) {
-      const row = ty * maskW;
-      for (let tx = Math.max(0, x0); tx < Math.min(maskW, x1); tx++) wallMask[row + tx] = 1;
-    }
-  }
+  if (!A) { S.grid = null; S.depth = null; return; }
+  S.gw = A.tw; S.gh = A.th;
+  S.grid = unpackGrid(A.grid, A.tw, A.th);
+  // no door state for this floor yet; blockedAt falls back to bare rock until
+  // the first snapshot arrives, which is the same tick
+  S.cgrid = null;
+  buildDepth();
 }
-// a tile is worth drawing unless it is fully swallowed by a wall
+
+/* How deep into the rock each solid tile sits, capped at 3. Computed once per
+   floor with a four-step flood out from the open ground, rather than by
+   probing three rings of neighbours per tile every time a chunk is baked. */
+function buildDepth() {
+  const n = S.gw * S.gh;
+  const d = new Uint8Array(n).fill(4);
+  let frontier = [];
+  for (let i = 0; i < n; i++) if (!S.grid[i]) { d[i] = 0; frontier.push(i); }
+  for (let step = 1; step <= 4 && frontier.length; step++) {
+    const next = [];
+    for (const i of frontier) {
+      const x = i % S.gw, y = (i / S.gw) | 0;
+      for (let dy = -1; dy <= 1; dy++) {
+        for (let dx = -1; dx <= 1; dx++) {
+          const nx = x + dx, ny = y + dy;
+          if (nx < 0 || ny < 0 || nx >= S.gw || ny >= S.gh) continue;
+          const j = ny * S.gw + nx;
+          if (d[j] <= step) continue;
+          d[j] = step; next.push(j);
+        }
+      }
+    }
+    frontier = next;
+  }
+  S.depth = d;
+}
+// a floor tile buried under rock is a tile nobody will ever see
 function tileSeen(tx, ty) {
-  if (!wallMask) return true;
-  if (tx < 0 || ty < 0 || tx >= maskW || ty >= maskH) return false;
-  return wallMask[ty * maskW + tx] === 0;
+  if (!S.grid) return true;
+  if (tx < 0 || ty < 0 || tx >= S.gw || ty >= S.gh) return false;
+  return S.grid[ty * S.gw + tx] === 0;
 }
 const chunks = new Map();             // "cx,cy" -> { floor, wall, used }
 let chunkClock = 0;
@@ -1520,7 +1630,7 @@ function makeChunk(cx, cy) {
   g.fillStyle = BIOME_TILE_TINT[A.biome] || BIOME_TILE_TINT.vault;
   g.fillRect(ox, oy, CHUNK, CHUNK);
   g.globalCompositeOperation = 'multiply';
-  g.fillStyle = 'rgba(112,112,132,1)';
+  g.fillStyle = 'rgba(138,138,158,1)';
   g.fillRect(ox, oy, CHUNK, CHUNK);
   paintLampCones(g, A, B, ox, oy);
   g.globalCompositeOperation = 'lighter';
@@ -1535,16 +1645,20 @@ function makeChunk(cx, cy) {
   }
   g.globalCompositeOperation = 'source-over';
 
-  // walls get their own chunk canvas so entities sit between the two passes
+  // The lip a wall hangs over the floor, and the shadow it throws, belong down
+  // here with the ground — they land on tiles people walk on, and a shadow
+  // painted over a player's feet is the layering bug this renderer had.
+  drawWallSkirt(g, A, ox, oy, CHUNK);
+
+  // the rock itself gets its own canvas, drawn after the ground and before
+  // anything that moves
   const wc = document.createElement('canvas');
-  wc.width = CHUNK; wc.height = CHUNK + 96;
+  wc.width = CHUNK; wc.height = CHUNK;
   const w = wc.getContext('2d');
   w.imageSmoothingEnabled = false;
   w.translate(-ox, -oy);
-  const near = (A.walls || []).filter(q =>
-    q.x < ox + CHUNK + 64 && q.x + q.w > ox - 64 &&
-    q.y < oy + CHUNK + 200 && q.y + q.h > oy - 200);
-  if (useAtlas()) drawWallsTiled(w, A, near); else drawWallsProcedural(w, A, near);
+  if (useAtlas()) drawWallsTiled(w, A, ox, oy, CHUNK);
+  else drawWallsProcedural(w, A, ox, oy, CHUNK);
 
   return { floor: fc, wall: wc, used: chunkClock };
 }
@@ -1580,7 +1694,7 @@ function drawChunks(pass, x0, y0, x1, y1) {
   const r0 = Math.max(0, Math.floor(y0 / CHUNK)), r1 = Math.floor(y1 / CHUNK);
   const maxC = Math.floor((A.w - 1) / CHUNK), maxR = Math.floor((A.h - 1) / CHUNK);
   const wall = pass === 'wall';
-  const H = wall ? CHUNK + 96 : CHUNK;    // the wall layer overhangs downward
+  const H = CHUNK;
   const vx0 = Math.floor(x0), vy0 = Math.floor(y0);
   const vx1 = Math.ceil(x1), vy1 = Math.ceil(y1);
   for (let cy = r0; cy <= Math.min(r1, maxR); cy++) {
@@ -1821,22 +1935,18 @@ function step(dt) {
   }
   // fly the bullets locally; straight lines, so this matches the server exactly
   if (S.arena && S.bullets.size) {
-    const walls = S.arena.walls;
     for (const [id, b] of S.bullets) {
       b.x += b.vx * dt;
       b.y += b.vy * dt;
       b.life -= dt;
       b.age += dt;
       if (b.life <= 0) { S.bullets.delete(id); continue; }
-      // cull on impact locally so rounds never appear to pass through a wall
-      // while we wait for the server to confirm it
-      for (let i = 0; i < walls.length; i++) {
-        const w = walls[i];
-        if (b.x > w.x - b.r && b.x < w.x + w.w + b.r && b.y > w.y - b.r && b.y < w.y + w.h + b.r) {
-          S.bullets.delete(id);
-          break;
-        }
-      }
+      /* Cull on impact locally so rounds never appear to pass through a wall
+         while we wait for the server to confirm it. One tile lookup, against
+         the same grid the server collides with — walking the wall list per
+         bullet per frame was thousands of rectangle tests a frame once a floor
+         had fifty of them. */
+      if (blockedAt(b.x, b.y)) { S.bullets.delete(id); continue; }
     }
   }
 
@@ -1947,6 +2057,13 @@ function draw() {
   ctx.translate(ox + shx, oy + shy);
   ctx.scale(z, z);
   if (!DBG.skip.floor) drawChunks('floor', vx0, vy0, vx1, vy1);
+  /* The rock goes down before anything that moves. Players and enemies only
+     ever stand on floor, so there is no case where one should be hidden behind
+     stone — and drawing the rock last meant every wall lip and shadow was
+     painted over whoever was standing next to it. */
+  if (!DBG.skip.walls) drawChunks('wall', vx0, vy0, vx1, vy1);
+  drawLampFixtures(ctx, A, biome(), vx0, vy0, vx1, vy1);
+  drawWorldDoors(A, vx0, vy0, vx1, vy1);
   if (!DBG.skip.motes) drawMotes(S.cam.x, S.cam.y);
 
   // zones under everything
@@ -1975,7 +2092,7 @@ function draw() {
   ctx.globalAlpha = 1;
 
   // room dressing — the pixel-art furniture that says what room this is
-  if (!DBG.skip.dressing) drawDressing(A);
+  if (!DBG.skip.dressing) drawDressing(A, vx0, vy0, vx1, vy1);
 
   // enemies
   if (!DBG.skip.enemies) for (const e of S.enemies.values()) drawEnemy(e);
@@ -1988,11 +2105,6 @@ function draw() {
 
   // bullets
   if (!DBG.skip.bullets) for (const b of S.bullets.values()) drawBullet(b);
-
-  // walls on top so blocks properly occlude what stands behind them
-  if (!DBG.skip.walls) drawChunks('wall', vx0, vy0, vx1, vy1);
-  drawLampFixtures(ctx, A, biome(), vx0, vy0, vx1, vy1);
-  drawWorldDoors(A, vx0, vy0, vx1, vy1);
 
   // particles + numbers
   if (!DBG.skip.particles) for (const p of S.particles) {
@@ -2020,145 +2132,182 @@ function draw() {
 
 // Tiled walls: brick face across the block, a capped lip along the top, and a
 // 32px skirt below so blocks read as solid volumes you stand behind.
-function drawWallsTiled(ctx, A, list) {
-  const G = 32;
-  const walls = list || A.walls;
-  ctx.imageSmoothingEnabled = false;
+/* ------------------------------------------------------------- the rock
 
-  // shadows for the free-standing blocks
-  for (const w of walls) {
-    if (w.m === 'edge') continue;
-    ctx.fillStyle = 'rgba(0,0,0,.5)';
-    ctx.fillRect(w.x + 8, w.y + 14, w.w, w.h + 14);
+   Walls used to be drawn from the merged rectangles the server sends for
+   collision. Those rectangles are an arbitrary slice of one continuous field
+   of rock, so drawing each as a free-standing block gave every slice its own
+   lit top edge and its own drop shadow — bright seams and dark bands running
+   through the middle of solid stone, which is what "the layers are broken"
+   looks like from the outside.
+
+   These two draw from the tile grid instead and ask the only question that
+   matters per tile: is the neighbour floor? Rock deep inside the mass is
+   plain and dark; only the faces that a room can actually see get lit. */
+
+const solidAt = (tx, ty) =>
+  (!S.grid || tx < 0 || ty < 0 || tx >= S.gw || ty >= S.gh) ? 1 : S.grid[ty * S.gw + tx];
+
+/* The grid the *simulation* sees: rock plus whatever doors are shut. Rebuilt
+   only when the door state actually changes, which is a few times a floor. */
+function rebuildCollision() {
+  if (!S.grid) { S.cgrid = null; return; }
+  if (!S.cgrid || S.cgrid.length !== S.grid.length) S.cgrid = new Uint8Array(S.grid.length);
+  S.cgrid.set(S.grid);
+  const A = S.arena, shut = (S.snap && S.snap.dr) || [];
+  if (!A || !A.doors) return;
+  for (let i = 0; i < A.doors.length; i++) {
+    if (!shut[i]) continue;
+    const d = A.doors[i];
+    const span = Math.max(1, d.span || 1);
+    const tx0 = Math.round(d.x / 32), ty0 = Math.round(d.y / 32);
+    const start = -(span >> 1);
+    for (let k = 0; k < span; k++) {
+      const tx = d.vert ? tx0 : tx0 + start + k;
+      const ty = d.vert ? ty0 + start + k : ty0;
+      if (tx >= 0 && ty >= 0 && tx < S.gw && ty < S.gh) S.cgrid[ty * S.gw + tx] = 1;
+    }
   }
-
-  for (const w of walls) {
-    if (w.m === 'crate') {
-      Atlas.drawSprite(ctx, 'crate', w.x + w.w / 2, w.y + w.h / 2 - 6, 48, false, 0.5);
-      continue;
-    }
-
-    const cols = Math.max(1, Math.round(w.w / G));
-    const rows = Math.max(1, Math.round(w.h / G));
-
-    // brick face
-    for (let r = 0; r < rows; r++) {
-      for (let c = 0; c < cols; c++) {
-        const x = w.x + c * G, y = w.y + r * G;
-        let name = 'wall_mid';
-        if (r === 0) name = c === 0 ? 'wall_top_left' : c === cols - 1 ? 'wall_top_right' : 'wall_top_mid';
-        Atlas.draw(ctx, name, x, y, 2);
-      }
-    }
-
-    // dressing on the taller pieces: banners, holes, goo
-    if (w.m !== 'edge' && rows >= 2 && cols >= 2) {
-      const key = (w.x * 31 + w.y * 17) % 100;
-      if (key < 22) {
-        const banner = ['wall_banner_red', 'wall_banner_blue', 'wall_banner_green', 'wall_banner_yellow'][key % 4];
-        Atlas.draw(ctx, banner, w.x + Math.floor(cols / 2) * G, w.y + G, 2);
-      } else if (key < 38) {
-        Atlas.draw(ctx, key % 2 ? 'wall_hole_1' : 'wall_hole_2', w.x + Math.floor(cols / 2) * G, w.y + G, 2);
-      } else if (key < 48 && A.biome === 'overgrowth') {
-        Atlas.draw(ctx, 'wall_goo', w.x + G, w.y + (rows - 1) * G, 2);
-      }
-    }
-
-    // skirt below the block, then the bottom lip
-    for (let c = 0; c < cols; c++) {
-      const x = w.x + c * G;
-      Atlas.draw(ctx, 'wall_mid', x, w.y + w.h, 2);
-      Atlas.draw(ctx, 'edge_down', x, w.y + w.h + G, 2);
-      Atlas.draw(ctx, 'edge_down', x + G / 2, w.y + w.h + G, 2);
-    }
-    ctx.fillStyle = 'rgba(0,0,0,.35)';
-    ctx.fillRect(w.x, w.y + w.h, w.w, G);
-  }
-
-  // columns tucked into the room corners
-  const T = 32;
-  for (const [cx, cy] of [[T * 2, T * 2], [A.w - T * 3, T * 2], [T * 2, A.h - T * 4], [A.w - T * 3, A.h - T * 4]]) {
-    Atlas.draw(ctx, 'column', cx, cy, 2);
-  }
-
+}
+function blockedAt(x, y) {
+  const g = S.cgrid || S.grid;
+  if (!g) return false;
+  const tx = (x / 32) | 0, ty = (y / 32) | 0;
+  if (tx < 0 || ty < 0 || tx >= S.gw || ty >= S.gh) return true;
+  return g[ty * S.gw + tx] !== 0;
 }
 
-function drawWallsProcedural(ctx, A, list) {
-  const B = biome();
-  const walls = list || A.walls;
+// how far from open ground this tile is, capped — the deeper, the darker
+function rockDepth(tx, ty) {
+  if (!S.depth || tx < 0 || ty < 0 || tx >= S.gw || ty >= S.gh) return 3;
+  const v = S.depth[ty * S.gw + tx];
+  return v > 3 ? 3 : v > 0 ? v - 1 : 0;
+}
 
-  // cast shadows first so they never land on top of a neighbouring block
-  for (const w of walls) {
-    if (w.m === 'edge') continue;
-    ctx.fillStyle = 'rgba(0,0,0,.5)';
-    ctx.fillRect(w.x + 8, w.y + 13, w.w, w.h);
-  }
+function wallTileRange(ox, oy, size) {
+  const G = 32;
+  return {
+    x0: Math.floor(ox / G) - 1, y0: Math.floor(oy / G) - 2,
+    x1: Math.ceil((ox + size) / G) + 1, y1: Math.ceil((oy + size) / G) + 2,
+  };
+}
 
-  for (const w of walls) {
-    const H = w.m === 'edge' ? 20 : w.m === 'crate' ? 12 : 17;
-    const isCrate = w.m === 'crate';
+function drawWallsTiled(ctx, A, ox, oy, size) {
+  const G = 32;
+  ctx.imageSmoothingEnabled = false;
+  const R = wallTileRange(ox, oy, size);
 
-    // --- south face gives the block height
-    const sf = ctx.createLinearGradient(0, w.y + w.h, 0, w.y + w.h + H);
-    sf.addColorStop(0, isCrate ? B.crateSide : B.side);
-    sf.addColorStop(1, 'rgba(0,0,0,.92)');
-    ctx.fillStyle = sf;
-    ctx.fillRect(w.x, w.y + w.h, w.w, H);
+  for (let ty = R.y0; ty < R.y1; ty++) {
+    for (let tx = R.x0; tx < R.x1; tx++) {
+      if (!solidAt(tx, ty)) continue;
+      const x = tx * G, y = ty * G;
+      const openAbove = !solidAt(tx, ty - 1);
+      const openBelow = !solidAt(tx, ty + 1);
+      const openLeft = !solidAt(tx - 1, ty);
+      const openRight = !solidAt(tx + 1, ty);
 
-    // --- top face
-    const g = ctx.createLinearGradient(w.x, w.y, w.x, w.y + w.h);
-    if (isCrate) { g.addColorStop(0, B.crateTop); g.addColorStop(1, B.crateSide); }
-    else if (w.m === 'edge') { g.addColorStop(0, B.edgeTop); g.addColorStop(1, B.top2); }
-    else { g.addColorStop(0, B.top); g.addColorStop(1, B.top2); }
-    ctx.fillStyle = g;
-    ctx.fillRect(w.x, w.y, w.w, w.h);
-
-    // --- material detail
-    if (isCrate) {
-      ctx.strokeStyle = B.crateLine; ctx.lineWidth = 2;
-      ctx.beginPath();
-      ctx.moveTo(w.x + 3, w.y + 3); ctx.lineTo(w.x + w.w - 3, w.y + w.h - 3);
-      ctx.moveTo(w.x + w.w - 3, w.y + 3); ctx.lineTo(w.x + 3, w.y + w.h - 3);
-      ctx.stroke();
-      ctx.strokeRect(w.x + 3.5, w.y + 3.5, w.w - 7, w.h - 7);
-    } else if (w.m === 'edge') {
-      // ribs along the long axis
-      ctx.strokeStyle = 'rgba(0,0,0,.4)'; ctx.lineWidth = 2;
-      if (w.w > w.h) {
-        for (let x = w.x + 40; x < w.x + w.w; x += 40) {
-          ctx.beginPath(); ctx.moveTo(x, w.y + 4); ctx.lineTo(x, w.y + w.h - 4); ctx.stroke();
-        }
+      // The cap: rock with open ground above it is the far side of a room, and
+      // what you see of it is its top surface.
+      if (openAbove) {
+        const name = openLeft ? 'wall_top_left' : openRight ? 'wall_top_right' : 'wall_top_mid';
+        Atlas.draw(ctx, name, x, y, 2);
       } else {
-        for (let y = w.y + 40; y < w.y + w.h; y += 40) {
-          ctx.beginPath(); ctx.moveTo(w.x + 4, y); ctx.lineTo(w.x + w.w - 4, y); ctx.stroke();
+        Atlas.draw(ctx, 'wall_mid', x, y, 2);
+      }
+
+      // dressing only on a face you can see from a room, and only sometimes
+      if (openBelow && !openAbove) {
+        const key = (tx * 31 + ty * 17) % 100;
+        if (key < 14) {
+          Atlas.draw(ctx, ['wall_banner_red', 'wall_banner_blue', 'wall_banner_green', 'wall_banner_yellow'][key % 4], x, y, 2);
+        } else if (key < 24) {
+          Atlas.draw(ctx, key % 2 ? 'wall_hole_1' : 'wall_hole_2', x, y, 2);
+        } else if (key < 30 && A.biome === 'overgrowth') {
+          Atlas.draw(ctx, 'wall_goo', x, y, 2);
         }
       }
-    } else {
-      ctx.strokeStyle = 'rgba(255,255,255,.05)'; ctx.lineWidth = 1;
-      ctx.strokeRect(w.x + 5.5, w.y + 5.5, w.w - 11, w.h - 11);
-      if (w.m === 'ruin') {
-        // knock chunks out of the top edge and crack the face
-        ctx.fillStyle = B.side;
-        const n = 3 + ((w.w / 60) | 0);
-        for (let i = 0; i < n; i++) {
-          const cx = w.x + ((i + .5) / n) * w.w + Math.sin(i * 7.3 + w.x) * 6;
-          const cw = 9 + ((Math.sin(i * 3.1 + w.y) + 1) * 7);
-          ctx.fillRect(cx - cw / 2, w.y, cw, 5 + ((i * 13 + w.x) % 7));
-        }
-        ctx.strokeStyle = 'rgba(0,0,0,.45)'; ctx.lineWidth = 1.5;
-        ctx.beginPath();
-        ctx.moveTo(w.x + w.w * .3, w.y + 8);
-        ctx.lineTo(w.x + w.w * .45, w.y + w.h * .5);
-        ctx.lineTo(w.x + w.w * .3, w.y + w.h - 8);
-        ctx.stroke();
+
+      // deep rock is not scenery, so let it fall away into the dark
+      const d = rockDepth(tx, ty);
+      if (d > 0) {
+        ctx.fillStyle = `rgba(4,5,9,${d === 1 ? 0.28 : d === 2 ? 0.5 : 0.68})`;
+        ctx.fillRect(x, y, G, G);
       }
     }
+  }
+}
 
-    // top-edge highlight
-    ctx.fillStyle = 'rgba(255,255,255,.10)';
-    ctx.fillRect(w.x, w.y, w.w, 2.5);
-    ctx.strokeStyle = 'rgba(0,0,0,.6)'; ctx.lineWidth = 1;
-    ctx.strokeRect(w.x + .5, w.y + .5, w.w - 1, w.h - 1);
+function drawWallsProcedural(ctx, A, ox, oy, size) {
+  const G = 32;
+  const B = biome();
+  const R = wallTileRange(ox, oy, size);
+
+  for (let ty = R.y0; ty < R.y1; ty++) {
+    for (let tx = R.x0; tx < R.x1; tx++) {
+      if (!solidAt(tx, ty)) continue;
+      const x = tx * G, y = ty * G;
+      const openAbove = !solidAt(tx, ty - 1);
+
+      if (openAbove) {
+        const g = ctx.createLinearGradient(x, y, x, y + G);
+        g.addColorStop(0, B.top); g.addColorStop(1, B.top2);
+        ctx.fillStyle = g;
+        ctx.fillRect(x, y, G, G);
+        ctx.fillStyle = 'rgba(255,255,255,.10)';
+        ctx.fillRect(x, y, G, 2.5);
+      } else {
+        ctx.fillStyle = B.top2;
+        ctx.fillRect(x, y, G, G);
+        ctx.strokeStyle = 'rgba(0,0,0,.25)'; ctx.lineWidth = 1;
+        ctx.strokeRect(x + .5, y + .5, G - 1, G - 1);
+      }
+
+      const d = rockDepth(tx, ty);
+      if (d > 0) {
+        ctx.fillStyle = `rgba(4,5,9,${d === 1 ? 0.28 : d === 2 ? 0.5 : 0.68})`;
+        ctx.fillRect(x, y, G, G);
+      }
+    }
+  }
+}
+
+/* The bits of a wall that land on the floor: the lip hanging off a face and
+   the shadow it throws. These belong in the *floor* layer, under everything
+   that walks around, or a player standing against a wall gets a stripe of
+   masonry painted across their feet. */
+/* The shadow a wall throws onto the floor is the same 32px strip every time,
+   so it is painted once and blitted. Building a gradient per tile meant a few
+   hundred gradient objects for every chunk baked, which is most of the reason
+   a new region used to cost a frame. */
+let skirtCv = null;
+function skirtStrip() {
+  if (skirtCv) return skirtCv;
+  const G = 32;
+  skirtCv = document.createElement('canvas');
+  skirtCv.width = G; skirtCv.height = Math.round(G * 0.9);
+  const g = skirtCv.getContext('2d');
+  const gr = g.createLinearGradient(0, 0, 0, skirtCv.height);
+  gr.addColorStop(0, 'rgba(0,0,0,.55)');
+  gr.addColorStop(1, 'rgba(0,0,0,0)');
+  g.fillStyle = gr; g.fillRect(0, 0, G, skirtCv.height);
+  return skirtCv;
+}
+
+function drawWallSkirt(ctx, A, ox, oy, size) {
+  const G = 32;
+  const R = wallTileRange(ox, oy, size);
+  const atlas = useAtlas();
+  for (let ty = R.y0; ty < R.y1; ty++) {
+    for (let tx = R.x0; tx < R.x1; tx++) {
+      if (!solidAt(tx, ty)) continue;
+      if (solidAt(tx, ty + 1)) continue;        // only the bottom of a face
+      const x = tx * G, y = (ty + 1) * G;
+      if (atlas) {
+        Atlas.draw(ctx, 'edge_down', x, y, 2);
+        Atlas.draw(ctx, 'edge_down', x + G / 2, y, 2);
+      }
+      ctx.drawImage(skirtStrip(), x, y);
+    }
   }
 }
 
@@ -2489,10 +2638,12 @@ function drawPortal(x, y, kind) {
    falls back to a plain marker if the sprite sheet is missing — the room type
    still has to read without art. */
 const ANIMATED_PROPS = { torch: 1, brazier: 1, candlelit: 1 };
-function drawDressing(A) {
+function drawDressing(A, vx0, vy0, vx1, vy1) {
   if (!A.dressing || !A.dressing.length) return;
   ctx.imageSmoothingEnabled = false;
   for (const d of A.dressing) {
+    // a floor carries a couple of hundred props; only the ones on screen cost
+    if (vx1 !== undefined && (d.x < vx0 - 90 || d.x > vx1 + 90 || d.y < vy0 - 120 || d.y > vy1 + 90)) continue;
     // a soft contact shadow so nothing looks like a sticker on the floor
     ctx.fillStyle = 'rgba(0,0,0,.34)';
     ctx.beginPath();
@@ -3332,6 +3483,11 @@ function drawMinimap() {
     ctx.lineTo(ox + d.x * s, oy + d.y * s);
     ctx.stroke();
   }
+
+  // the open ground: not rooms, but leaving them off the map makes half the
+  // floor look like solid rock you cannot walk through
+  ctx.fillStyle = 'rgba(90,100,124,.20)';
+  for (const o of (A.opens || [])) ctx.fillRect(ox + o.x * s, oy + o.y * s, o.w * s, o.h * s);
 
   const state = S.snap.rm || [];
   for (const R of A.rooms) {

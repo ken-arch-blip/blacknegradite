@@ -7,7 +7,7 @@
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@400;500;700&family=JetBrains+Mono:wght@400;700&display=swap" rel="stylesheet">
-<link rel="stylesheet" href="style.css?v=6">
+<link rel="stylesheet" href="style.css?v=7">
 <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'><circle cx='16' cy='16' r='13' fill='%23ffd93b'/><circle cx='11' cy='13' r='2' fill='%23161008'/><circle cx='21' cy='13' r='2' fill='%23161008'/><path d='M10 19a6 6 0 0 0 12 0' stroke='%23161008' stroke-width='2' fill='none' stroke-linecap='round'/></svg>">
 </head>
 <body>
@@ -101,6 +101,14 @@
     </div>
     <p class="micro" id="profileLine" style="margin:0 0 12px">Marks are paid for every room you clear, win or lose.</p>
     <div class="armoury" id="armoury"></div>
+
+    <!-- ========================================================= THE LEDGER -->
+    <div class="armoury-head">
+      <div class="panel-label" style="margin:0">The ledger — what you have read about VERITY</div>
+      <div class="marks"><b class="mono" id="ledgerCount">0</b><span id="ledgerTotal">pages</span></div>
+    </div>
+    <p class="micro" style="margin:0 0 12px">Pages turn up in chests. They stay found even when the run does not.</p>
+    <div class="ledger" id="ledger"></div>
 
     <!-- ================================================ CHARACTER BUILDER -->
     <div class="build-head">
@@ -200,7 +208,7 @@
       <div class="vitals-plate">
         <div class="agent-ball" id="agentBall"><span class="ab-ring"></span></div>
         <div class="bars">
-          <div class="bar hp"><i id="hpFill"></i><u class="seg"></u><span class="mono" id="hpTxt">100</span></div>
+          <div class="bar hp"><b id="hpRally"></b><i id="hpFill"></i><u class="seg"></u><span class="mono" id="hpTxt">100</span></div>
           <div class="bar sh"><i id="shFill"></i><u class="seg"></u><span class="mono" id="shTxt">50</span></div>
         </div>
       </div>
@@ -237,6 +245,7 @@
     </div>
 
     <div id="talkBox" class="hidden"></div>
+    <div id="noteBox" class="hidden"></div>
     <div id="feed"></div>
     <div id="banner"></div>
 
@@ -299,10 +308,10 @@
   </div>
 </div>
 
-<script src="pixelpoem.js?v=6"></script>
-<script src="weapons_art.js?v=6"></script>
-<script src="atlas.js?v=6"></script>
-<script src="audio.js?v=6"></script>
-<script src="client.js?v=6"></script>
+<script src="pixelpoem.js?v=7"></script>
+<script src="weapons_art.js?v=7"></script>
+<script src="atlas.js?v=7"></script>
+<script src="audio.js?v=7"></script>
+<script src="client.js?v=7"></script>
 </body>
 </html>

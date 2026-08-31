@@ -30,9 +30,10 @@ const pick = arr => arr[(Math.random() * arr.length) | 0];
 const BIOMES = ['vault', 'overgrowth', 'furnace'];
 
 // Cell grid the rooms are laid out on. A room never fills its cell — the slack
-// is what the corridors run through.
-const CELL_W = 30, CELL_H = 22;   // in tiles
+// is what the corridors and the open ground run through.
+const CELL_W = 40, CELL_H = 30;   // in tiles
 const GRID_W = 4, GRID_H = 3;
+const CORRIDOR_W = 5;             // wide enough to fight in, not just pass through
 
 // How many of each special room a floor tries to place, in priority order.
 // A floor that cannot fit them all drops from the end of this list.
@@ -68,9 +69,12 @@ function buildRooms(floorIdx) {
   const count = 7 + (floorIdx > 0 ? 1 : 0);
   const cells = pickCells(count);
   const rooms = cells.map((c, i) => {
-    // room size inside its cell, always leaving a margin for corridors
-    const w = irnd(14, CELL_W - 8);
-    const h = irnd(10, CELL_H - 6);
+    // Room size inside its cell, always leaving a margin for corridors. These
+    // are big on purpose: a room you can back-pedal across is a room a melee
+    // build can actually fight in, and a boss with a charge attack needs the
+    // floor to charge over.
+    const w = irnd(22, CELL_W - 8);
+    const h = irnd(16, CELL_H - 6);
     const ox = c.x * CELL_W + irnd(3, CELL_W - w - 3);
     const oy = c.y * CELL_H + irnd(2, CELL_H - h - 2);
     return {
@@ -148,25 +152,89 @@ function connect(rooms) {
 /* ------------------------------------------------------------- rasterising */
 const FLOOR = 0, WALL = 1, DOORTILE = 2;
 
+// Clamped: corridors are wide and blobs are irregular, so a carve that runs
+// off the edge of the grid must stop rather than wrap onto the opposite side.
 function carve(grid, gw, x0, y0, w, h, v) {
-  for (let y = y0; y < y0 + h; y++) {
-    for (let x = x0; x < x0 + w; x++) grid[y * gw + x] = v;
+  const gh = grid.length / gw;
+  const xa = Math.max(0, x0), xb = Math.min(gw, x0 + w);
+  const ya = Math.max(0, y0), yb = Math.min(gh, y0 + h);
+  for (let y = ya; y < yb; y++) {
+    for (let x = xa; x < xb; x++) grid[y * gw + x] = v;
   }
 }
 
-// An L-shaped corridor between two room centres, three tiles wide so two
-// players and a stray bullet can share it.
-function carveCorridor(grid, gw, a, b) {
+/* An L-shaped corridor between two room centres, five tiles wide, with the
+   occasional bulge along it. A three-tile hallway is a queue; five is somewhere
+   you can sidestep, and the bulges give the space between rooms a shape of its
+   own so a floor reads as one place rather than boxes joined by pipes. */
+function carveCorridor(grid, gw, gh, a, b, opens, protect) {
   const ax = a.tx + (a.tw >> 1), ay = a.ty + (a.th >> 1);
   const bx = b.tx + (b.tw >> 1), by = b.ty + (b.th >> 1);
-  const W = 3;
+  const W = CORRIDOR_W, H = (W >> 1);
   const horizFirst = Math.random() < 0.5;
   const hx0 = Math.min(ax, bx), hx1 = Math.max(ax, bx);
   const vy0 = Math.min(ay, by), vy1 = Math.max(ay, by);
   const bendY = horizFirst ? ay : by;
   const bendX = horizFirst ? bx : ax;
-  carve(grid, gw, hx0 - 1, bendY - 1, hx1 - hx0 + 2, W, FLOOR);
-  carve(grid, gw, bendX - 1, vy0 - 1, W, vy1 - vy0 + 2, FLOOR);
+  carve(grid, gw, hx0 - 1, bendY - H, hx1 - hx0 + 2, W, FLOOR);
+  carve(grid, gw, bendX - H, vy0 - 1, W, vy1 - vy0 + 2, FLOOR);
+
+  // a widening somewhere along the run: a junction you might stop and fight in
+  if (Math.random() < 0.6 && hx1 - hx0 > 10) {
+    const cx = irnd(hx0 + 4, hx1 - 4), rw = irnd(7, 12), rh = irnd(6, 10);
+    blob(grid, gw, gh, cx, bendY, rw, rh, opens, protect);
+  }
+  if (Math.random() < 0.6 && vy1 - vy0 > 10) {
+    const cy = irnd(vy0 + 4, vy1 - 4), rw = irnd(7, 12), rh = irnd(6, 10);
+    blob(grid, gw, gh, bendX, cy, rw, rh, opens, protect);
+  }
+}
+
+/* An irregular open area: three overlapping rectangles around a point. Not a
+   room — nothing spawns here and nothing seals — just ground, so the map has
+   places that are neither a box nor a hallway.
+
+   `protect` is the one-tile ring around every room. A blob may lap right up
+   against a room but never through its wall: a clearing that ate a whole side
+   of a room would leave that room with a twenty-tile doorway, and sealing it
+   for a fight would look like a wall materialising out of nothing. Corridors
+   are allowed through — a five-tile opening is a door, which is the point. */
+function blob(grid, gw, gh, cx, cy, rw, rh, opens, protect) {
+  let x0 = cx, y0 = cy, x1 = cx, y1 = cy;
+  for (let i = 0; i < 3; i++) {
+    const w = Math.max(4, Math.round(rw * rnd(0.55, 1)));
+    const h = Math.max(4, Math.round(rh * rnd(0.55, 1)));
+    const ox = clamp(cx - (w >> 1) + irnd(-3, 3), 1, gw - w - 2);
+    const oy = clamp(cy - (h >> 1) + irnd(-2, 2), 1, gh - h - 2);
+    for (let y = Math.max(0, oy); y < Math.min(gh, oy + h); y++) {
+      for (let x = Math.max(0, ox); x < Math.min(gw, ox + w); x++) {
+        const i2 = y * gw + x;
+        if (protect && protect[i2]) continue;
+        grid[i2] = FLOOR;
+      }
+    }
+    x0 = Math.min(x0, ox); y0 = Math.min(y0, oy);
+    x1 = Math.max(x1, ox + w); y1 = Math.max(y1, oy + h);
+  }
+  if (opens) opens.push({ tx: x0, ty: y0, tw: x1 - x0, th: y1 - y0 });
+}
+
+// the one-tile shell around every room, which only a corridor may punch
+function roomShell(rooms, gw, gh) {
+  const m = new Uint8Array(gw * gh);
+  for (const r of rooms) {
+    for (let x = r.tx - 1; x <= r.tx + r.tw; x++) {
+      for (const y of [r.ty - 1, r.ty + r.th]) {
+        if (x >= 0 && y >= 0 && x < gw && y < gh) m[y * gw + x] = 1;
+      }
+    }
+    for (let y = r.ty - 1; y <= r.ty + r.th; y++) {
+      for (const x of [r.tx - 1, r.tx + r.tw]) {
+        if (x >= 0 && y >= 0 && x < gw && y < gh) m[y * gw + x] = 1;
+      }
+    }
+  }
+  return m;
 }
 
 /* Doorways are read back out of the finished geometry rather than recorded
@@ -255,7 +323,33 @@ function buildFloor(floorIdx) {
   for (const r of rooms) { r.tx += 2; r.ty += 2; }        // margin
   for (const r of rooms) carve(grid, gw, r.tx, r.ty, r.tw, r.th, FLOOR);
 
-  for (const [a, b] of edges) carveCorridor(grid, gw, a, b);
+  const opens = [];
+  const shell = roomShell(rooms, gw, gh);
+  for (const [a, b] of edges) carveCorridor(grid, gw, gh, a, b, opens, shell);
+
+  /* Caverns in the cells no room took. A floor laid out on a grid with nothing
+     in the gaps reads as a diagram; a couple of wide irregular clearings out
+     there make it read as a place, and they give the corridors somewhere to
+     open out into rather than just meeting at right angles. */
+  const used = new Set(rooms.map(r => r.cy * GRID_W + r.cx));
+  for (let cy = 0; cy < GRID_H; cy++) {
+    for (let cx = 0; cx < GRID_W; cx++) {
+      if (used.has(cy * GRID_W + cx)) continue;
+      // only worth carving next to something, or it is a room nobody reaches
+      const near = [...used].some(k => Math.abs((k % GRID_W) - cx) + Math.abs(((k / GRID_W) | 0) - cy) === 1);
+      if (!near || Math.random() < 0.35) continue;
+      const px = cx * CELL_W + (CELL_W >> 1) + 2, py = cy * CELL_H + (CELL_H >> 1) + 2;
+      blob(grid, gw, gh, px, py, irnd(16, 24), irnd(12, 18), opens, shell);
+      // and a way in, from the nearest room
+      let best = rooms[0], bd = Infinity;
+      for (const r of rooms) {
+        const d = Math.abs(r.cx - cx) + Math.abs(r.cy - cy);
+        if (d < bd) { bd = d; best = r; }
+      }
+      carveCorridor(grid, gw, gh, best, { tx: px, ty: py, tw: 0, th: 0 }, null, shell);
+    }
+  }
+
   const doors = findDoors(grid, gw, gh, rooms);
 
   // Trim the world to what was actually carved, so the camera never pans into
@@ -278,6 +372,7 @@ function buildFloor(floorIdx) {
   }
   for (const r of rooms) { r.tx -= minX; r.ty -= minY; }
   for (const d of doors) { d.tx -= minX; d.ty -= minY; }
+  for (const o of opens) { o.tx -= minX; o.ty -= minY; }
 
   const walls = mergeRects(solid, tw, th);
 
@@ -291,17 +386,31 @@ function buildFloor(floorIdx) {
 
   const W = tw * T, H = th * T;
 
+  // world-space bounds for the open ground, so the minimap can show it
+  for (const o of opens) { o.x = o.tx * T; o.y = o.ty * T; o.w = o.tw * T; o.h = o.th * T; }
+
   const F = {
     w: W, h: H, tw, th, T, biome, floor: floorIdx,
-    solid, walls, rooms, doors,
+    solid, walls, rooms, doors, opens,
     start: { x: start.cxw, y: start.cyw },
     startRoom: start.id, bossRoom: boss.id,
 
-    // ---- collision, straight off the tile grid
+    /* ---- collision, straight off the tile grid.
+
+       `cgrid` is the grid the simulation collides against: the static rock,
+       plus whatever doors are shut this instant. The server rewrites it when a
+       room seals. Everything that moves reads two or three tiles out of it per
+       axis instead of testing sixty rectangles, which is the difference
+       between a floor this size costing nothing and costing the tick. */
+    cgrid: solid.slice(),
+    solidTile(tx, ty) {
+      if (tx < 0 || ty < 0 || tx >= tw || ty >= th) return 1;
+      return F.cgrid[ty * tw + tx];
+    },
     tileAt(x, y) {
       const i = (y / T) | 0, j = (x / T) | 0;
       if (j < 0 || i < 0 || j >= tw || i >= th) return WALL;
-      return solid[i * tw + j];
+      return F.cgrid[i * tw + j];
     },
     blocked(x, y) { return F.tileAt(x, y) !== FLOOR; },
     // is a circle clear of walls?
@@ -347,6 +456,11 @@ function decorate(F) {
       x: Math.round(r.cxw), y: Math.round(r.cyw),
       r: Math.round(Math.min(r.w, r.h) * 0.7), h: r.kind === 'boss' ? 1 : 0,
     });
+    // a big room needs more than one lamp or the corners are caves
+    if (r.w > 800 || r.h > 640) {
+      lights.push({ x: Math.round(r.x + r.w * 0.22), y: Math.round(r.y + r.h * 0.3), r: Math.round(Math.min(r.w, r.h) * 0.45), h: 0 });
+      lights.push({ x: Math.round(r.x + r.w * 0.78), y: Math.round(r.y + r.h * 0.72), r: Math.round(Math.min(r.w, r.h) * 0.45), h: 0 });
+    }
 
     for (let i = 0; i < Math.round((r.w * r.h) / 90000) + 3; i++) {
       const x = rnd(r.x + 20, r.x + r.w - 20), y = rnd(r.y + 20, r.y + r.h - 20);
@@ -357,6 +471,15 @@ function decorate(F) {
     }
 
     dressRoom(F, r, dressing, spots);
+  }
+
+  // the open ground between rooms gets light too — a clearing you cannot see
+  // the far side of is a clearing nobody walks into
+  for (const o of (F.opens || [])) {
+    lights.push({
+      x: Math.round(o.x + o.w / 2), y: Math.round(o.y + o.h / 2),
+      r: Math.round(Math.max(o.w, o.h) * 0.6), h: 0,
+    });
   }
 
   F.decals = decals;
@@ -466,4 +589,27 @@ function dressRoom(F, r, out, spots) {
   }
 }
 
-module.exports = { buildFloor, dressRoom, T, FLOOR, WALL, BIOMES };
+/* The tile grid, run-length encoded, for the client's wall renderer.
+
+   The renderer needs to know what is solid *per tile*, not per merged
+   rectangle: a rectangle is an arbitrary slice of a rock field, and drawing
+   each one as a block with its own lit top edge and its own drop shadow is how
+   the middle of solid rock ends up covered in bright seams. With the tile grid
+   it can ask the only question that matters — is the neighbour floor? — and
+   light the edges of the rock instead of the edges of the bookkeeping.
+
+   First character is the value of the first run, then run lengths in base 36.
+   A floor comes out around 4KB, sent once when the floor is generated. */
+function packGrid(solid) {
+  let out = solid[0] ? '1' : '0';
+  let cur = solid[0], run = 0;
+  for (let i = 0; i < solid.length; i++) {
+    const v = solid[i] ? 1 : 0;
+    if (v === cur) { run++; continue; }
+    out += run.toString(36) + ',';
+    cur = v; run = 1;
+  }
+  return out + run.toString(36);
+}
+
+module.exports = { buildFloor, dressRoom, packGrid, T, FLOOR, WALL, BIOMES };

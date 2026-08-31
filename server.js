@@ -43,11 +43,26 @@ const CFG = {
   MAX_BULLETS: 260,
   ULT_PER_KILL: 1,
   CONTACT_CD: 0.7,
-  // melee: a blade user has to walk into the room to do anything, so they get
-  // paid for it — more health, a shorter dash, and a lunge that closes the last
-  // stretch for them.
-  MELEE_HP_BONUS: 1.18,
-  MELEE_DASH_MUL: 0.8,
+  /* Melee. A blade user has to walk into the room to do anything at all, and
+     the room is full of things that shoot — so the whole kit is about making
+     the walk survivable rather than about hitting harder once you arrive.
+
+     - a tougher frame and a dash that comes back sooner
+     - a swing is committed, so being committed has to be safer than standing
+       there: damage taken mid-swing is cut, and the active frames shrug off
+       contact entirely
+     - rally: health lost in the last few seconds goes into a pool, and landing
+       hits takes it back. Retreating loses it. That is Bloodborne's answer to
+       exactly this problem and it is the right one — the counter to being hurt
+       in melee range is to keep swinging, not to run away and heal later. */
+  MELEE_HP_BONUS: 1.30,
+  MELEE_DASH_MUL: 0.7,
+  MELEE_SPEED: 1.08,
+  MELEE_GUARD: 0.35,        // damage cut while a swing is committed
+  MELEE_KILL_HEAL: 7,       // a kill in the arc pays for itself
+  RALLY_FRAC: 0.55,         // how much of a hit goes into the rally pool
+  RALLY_TIME: 4,            // how long you have to win it back
+  RALLY_PER_HIT: 0.5,       // fraction of the damage you deal that recovers it
   LUNGE_TIME: 0.11,
   /* Parry. The window is short, the recovery is longer than the window, and
      the cooldown only comes back if you actually caught something — so
@@ -72,11 +87,6 @@ const rnd = (a, b) => a + Math.random() * (b - a);
 const pick = arr => arr[(Math.random() * arr.length) | 0];
 const TAU = Math.PI * 2;
 
-function circleHitsRect(cx, cy, r, w) {
-  const nx = clamp(cx, w.x, w.x + w.w);
-  const ny = clamp(cy, w.y, w.y + w.h);
-  return d2(cx, cy, nx, ny) < r * r;
-}
 function roomCode() {
   const A = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
   let s = ''; for (let i = 0; i < 4; i++) s += A[(Math.random() * A.length) | 0];
@@ -100,6 +110,7 @@ function sanitizeName(n) {
    line-of-sight, where asking "is this point clear" is the natural question.
 */
 const World = require('./world');
+const Lore = require('./lore');
 
 // Rooms that never contain a fight. Walking into one does not seal it.
 const PEACEFUL = { start: 1, shop: 1, treasure: 1, forge: 1, rest: 1, curse: 1, vault: 1 };
@@ -169,6 +180,7 @@ function makePlayer(id, name) {
     // melee: one swing is windup -> active -> recovery, with a combo window
     // hanging off the end of the active frames
     swingT: 0, swingPhase: 0, swingStep: 0, comboT: 0, swingAng: 0, swingHit: null,
+    rally: 0, rallyT: 0,
     downed: false, downT: 0, reviveT: 0, out: false,
     invuln: 0, dashT: 0, dashDX: 0, dashDY: 0, dashCd: 0,
     // parry: phase 0 idle / 1 active / 2 recovery
@@ -349,6 +361,7 @@ function applyBuild(p) {
   if (W && W.kind === 'melee') {
     p.maxHp = Math.round(p.maxHp * CFG.MELEE_HP_BONUS);
     p.mods.dashCd *= CFG.MELEE_DASH_MUL;
+    p.mods.speed *= CFG.MELEE_SPEED;
   }
 
   for (const c of p.curses || []) {
@@ -433,6 +446,7 @@ function startRun(room) {
     p.upgrades = {};                // per-weapon forge tiers, this run only
     p.downed = false; p.out = false; p.ultCharge = 0; p.kills = 0;
     p.refuseUsed = false; p.roomHits = 0;
+    p.rally = 0; p.rallyT = 0;
     p.weapon = cls.affinity === 'melee' ? STARTER.melee : STARTER.gun;
     p.hp = 0; p.shield = 0;
     applyBuild(p);
@@ -474,10 +488,16 @@ function nextFloor(room) {
 
   for (const p of room.players.values()) {
     if (p.out) continue;
-    p.x = F.start.x + rnd(-70, 70);
-    p.y = F.start.y + rnd(-40, 40);
+    // a bigger start room means more room to miss it: keep trying until the
+    // spot is actually walkable rather than dropping someone inside the rock
+    p.x = F.start.x; p.y = F.start.y;
+    for (let i = 0; i < 24; i++) {
+      const nx = F.start.x + rnd(-110, 110), ny = F.start.y + rnd(-70, 70);
+      if (F.free(nx, ny, CFG.PLAYER_R)) { p.x = nx; p.y = ny; break; }
+    }
     p.invuln = Math.max(p.invuln, 1.4);
     p.reloadT = 0; p.ammo = magSize(p);
+    p.rally = 0; p.rallyT = 0;
     p.inRoom = F.startRoom;
     if (p.downed) { p.downed = false; p.hp = Math.max(1, Math.round(p.maxHp * 0.35)); }
   }
@@ -489,6 +509,11 @@ function nextFloor(room) {
       w: F.w, h: F.h, tw: F.tw, th: F.th, T: F.T, biome: F.biome,
       walls: F.walls, decals: F.decals, lamps: F.lamps, lights: F.lights,
       dressing: F.dressing,
+      // the tile grid itself, so the renderer can light the edges of the rock
+      // rather than the edges of the rectangles it was merged into
+      grid: World.packGrid(F.solid),
+      // open ground between the rooms: not rooms, but the map should show them
+      opens: (F.opens || []).map(o => ({ x: o.x, y: o.y, w: o.w, h: o.h })),
       // the map the player is allowed to see from the start, which is what
       // makes a floor a routing decision instead of a guessing game
       rooms: F.rooms.map(r => ({
@@ -497,7 +522,9 @@ function nextFloor(room) {
       doors: F.doors.map(d => ({ i: d.i, x: d.x, y: d.y, vert: d.vert ? 1 : 0, span: d.span, room: d.room })),
     },
   });
-  banner(room, `FLOOR ${room.floorIdx + 1}`, biomeName(F.biome), 'gold');
+  const story = Lore.FLOORS[Math.min(room.floorIdx, Lore.FLOORS.length - 1)];
+  banner(room, story.name, story.sub, 'gold');
+  ev(room, 'floorline', { text: story.intro });
 }
 
 // Test hook: rename the nearest uncleared room to the requested kind, so a
@@ -683,13 +710,22 @@ function rebuildDoorWalls(room) {
   const F = room.arena;
   if (!F.baseWalls) F.baseWalls = F.walls.slice();
   const extra = [];
+  // the collision grid goes back to bare rock, then the shut doors go in
+  F.cgrid.set(F.solid);
   for (const d of F.doors) {
     if (d.open) continue;
     const T = F.T;
+    const span = Math.max(1, d.span || 1);
+    const half = span * T / 2;
     // a shut door fills its whole opening, not just the centre tile
-    const half = Math.max(1, d.span || 1) * T / 2;
     if (d.vert) extra.push({ x: d.x, y: d.y - half + T / 2, w: T, h: half * 2, m: 'door' });
     else extra.push({ x: d.x - half + T / 2, y: d.y, w: half * 2, h: T, m: 'door' });
+    const start = -(span >> 1);
+    for (let k = 0; k < span; k++) {
+      const tx = d.vert ? d.tx : d.tx + start + k;
+      const ty = d.vert ? d.ty + start + k : d.ty;
+      if (tx >= 0 && ty >= 0 && tx < F.tw && ty < F.th) F.cgrid[ty * F.tw + tx] = 1;
+    }
   }
   F.walls = F.baseWalls.concat(extra);
 }
@@ -924,6 +960,19 @@ function spawnBoss(room, floor) {
     name: tier === 1 ? 'VERITY' : tier === 2 ? 'VERITY MK-II' : 'VERITY PRIME',
   };
   ev(room, 'bossin', { name: room.boss.name, hp, tier });
+  verity(room, 'intro');
+}
+
+/* VERITY says something. It is on a cooldown so it never talks over itself,
+   and the pool changes with the phase — the whole character is that the voice
+   degrades while the manner never does. */
+function verity(room, key) {
+  const b = room.boss;
+  const pool = Lore.VERITY_LINES[key];
+  if (!pool || !pool.length) return;
+  if (key !== 'intro' && key !== 'death' && room.verityT > 0) return;
+  room.verityT = 5.5;
+  ev(room, 'verity', { line: pick(pool), ph: b ? b.phase : 1 });
 }
 
 function bossPhaseFor(b) {
@@ -947,7 +996,13 @@ function updateBoss(room, dt) {
     b.state = 'roar'; b.stateT = 1.25; b.invuln = 1.25;
     ringBurst(room, b.x, b.y, 26, 220, 14);
     ev(room, 'bossphase', { phase: np });
+    room.verityT = 0;
+    verity(room, 'phase' + np);
   }
+
+  // it keeps talking between phases, not only when it changes
+  room.verityT = Math.max(0, (room.verityT || 0) - dt);
+  if (room.verityT <= 0 && Math.random() < dt * 0.22) verity(room, 'phase' + b.phase);
 
   const targets = alivePlayers(room);
   if (!targets.length) return;
@@ -1139,9 +1194,8 @@ function updateBullets(room, dt) {
     b.x += b.vx * dt; b.y += b.vy * dt;
     if (b.life <= 0 || b.x < 0 || b.y < 0 || b.x > a.w || b.y > a.h) { killBullet(room, i); continue; }
 
-    let hitWall = false;
-    for (const w of a.walls) if (circleHitsRect(b.x, b.y, b.r, w)) { hitWall = true; break; }
-    if (hitWall) { killBullet(room, i); continue; }
+    // one tile lookup rather than a scan of every rectangle on the floor
+    if (a.blocked(b.x, b.y)) { killBullet(room, i); continue; }
 
     if (b.team === 0) {
       // player bullet -> enemies and boss
@@ -1173,7 +1227,10 @@ function updateBullets(room, dt) {
         const res = tryParryBullet(room, p, b);
         if (res === 'reflect') { handled = true; break; }
         if (res) { killBullet(room, i); handled = true; break; }
-        if (p.swingPhase === 2 && d2(b.x, b.y, p.x, p.y) < (wep(p).reach + CFG.PLAYER_R) ** 2) {
+        // wind-up counts as well as the active frames: a blade that only
+        // clears shots on the ninth frame cannot be used to close distance
+        if (p.swingPhase && p.swingPhase < 3 && isMelee(p) &&
+          d2(b.x, b.y, p.x, p.y) < (wep(p).reach + CFG.PLAYER_R) ** 2) {
           ev(room, 'slice', { x: Math.round(b.x), y: Math.round(b.y) });
           killBullet(room, i); handled = true; break;
         }
@@ -1253,6 +1310,8 @@ function hitBoss(room, b) {
     }
     room.boss = null;
     ev(room, 'bossdead', { x: Math.round(bs.x), y: Math.round(bs.y) });
+    room.verityT = 0;
+    verity(room, 'death');
     banner(room, 'VERITY DOWN', 'it stopped smiling', 'jade');
     for (const p of room.players.values()) {
       p.credits += Math.round(220 * bs.tier * p.mods.greed);
@@ -1375,6 +1434,14 @@ function updateEnemies(room, dt) {
 
     // ---- contact damage, unless it walks into a parry
     if (d.contact && dist < e.r + CFG.PLAYER_R + 6) {
+      // the active frames of a swing go through a body, not into it
+      if (t.swingPhase === 2 && isMelee(t)) {
+        const a2 = Math.atan2(e.y - t.y, e.x - t.x);
+        e.kbX = (e.kbX || 0) + Math.cos(a2) * 180;
+        e.kbY = (e.kbY || 0) + Math.sin(a2) * 180;
+        t.contactCd = CFG.CONTACT_CD * 0.5;
+        continue;
+      }
       if (inParry(t, e.x, e.y)) {
         const perfect = parryPerfect(t);
         t.parryHit = Math.max(t.parryHit, perfect ? 2 : 1);
@@ -1439,25 +1506,64 @@ function updateEnemies(room, dt) {
   }
 }
 
+/* Can these two see each other? Sampled along the line against the tile grid.
+   This runs for every enemy that wants to shoot, every tick — walking the wall
+   list ten times over to answer it was six hundred rectangle tests per enemy
+   per frame, for a question the grid answers in ten lookups. */
 function hasLine(a, x1, y1, x2, y2) {
-  const steps = 10;
+  const steps = Math.min(24, 4 + Math.round(Math.hypot(x2 - x1, y2 - y1) / a.T));
   for (let i = 1; i < steps; i++) {
     const t = i / steps;
-    const x = x1 + (x2 - x1) * t, y = y1 + (y2 - y1) * t;
-    for (const w of a.walls) if (x > w.x && x < w.x + w.w && y > w.y && y < w.y + w.h) return false;
+    if (a.blocked(x1 + (x2 - x1) * t, y1 + (y2 - y1) * t)) return false;
   }
   return true;
 }
 
+/* Move and resolve against the tile grid, one axis at a time.
+
+   This used to walk the whole wall list twice per entity per tick. That was
+   fine when a floor was one room and a dozen rectangles; a floor is fifty now,
+   and thirty enemies plus four players plus the boss made it three thousand
+   rectangle tests a tick for nothing. Reading the two or three tiles the body
+   actually overlaps is the same answer for a fraction of the work, and it
+   cannot tunnel into the middle of a merged rectangle the way the rect test
+   could. */
 function moveCircle(a, o, dx, dy, r) {
+  const T = a.T;
+  const EPS = 0.01;
+
   o.x += dx;
-  for (const w of a.walls) {
-    if (circleHitsRect(o.x, o.y, r, w)) { if (dx > 0) o.x = w.x - r; else if (dx < 0) o.x = w.x + w.w + r; }
+  if (dx !== 0) {
+    const ty0 = Math.floor((o.y - r + EPS) / T), ty1 = Math.floor((o.y + r - EPS) / T);
+    if (dx > 0) {
+      const tx = Math.floor((o.x + r) / T);
+      for (let ty = ty0; ty <= ty1; ty++) {
+        if (a.solidTile(tx, ty)) { o.x = tx * T - r - EPS; break; }
+      }
+    } else {
+      const tx = Math.floor((o.x - r) / T);
+      for (let ty = ty0; ty <= ty1; ty++) {
+        if (a.solidTile(tx, ty)) { o.x = (tx + 1) * T + r + EPS; break; }
+      }
+    }
   }
+
   o.y += dy;
-  for (const w of a.walls) {
-    if (circleHitsRect(o.x, o.y, r, w)) { if (dy > 0) o.y = w.y - r; else if (dy < 0) o.y = w.y + w.h + r; }
+  if (dy !== 0) {
+    const tx0 = Math.floor((o.x - r + EPS) / T), tx1 = Math.floor((o.x + r - EPS) / T);
+    if (dy > 0) {
+      const ty = Math.floor((o.y + r) / T);
+      for (let tx = tx0; tx <= tx1; tx++) {
+        if (a.solidTile(tx, ty)) { o.y = ty * T - r - EPS; break; }
+      }
+    } else {
+      const ty = Math.floor((o.y - r) / T);
+      for (let tx = tx0; tx <= tx1; tx++) {
+        if (a.solidTile(tx, ty)) { o.y = (ty + 1) * T + r + EPS; break; }
+      }
+    }
   }
+
   o.x = clamp(o.x, r, a.w - r);
   o.y = clamp(o.y, r, a.h - r);
 }
@@ -1501,6 +1607,8 @@ function damagePlayer(room, p, dmg, sx, sy) {
   }
   dmg *= p.mods.takeMul;
   if (K.fortress && p.stillT > 1) dmg *= 0.5;
+  // committing to a swing is safer than standing still with a blade out
+  if (p.swingPhase && isMelee(p)) dmg *= 1 - CFG.MELEE_GUARD;
 
   p.roomHits++;
   if (room.challenge && room.challenge.id === 'untouched') room.challenge.failed = true;
@@ -1524,6 +1632,11 @@ function damagePlayer(room, p, dmg, sx, sy) {
     }
   }
   p.hp -= left;
+  // what a blade can win back by staying in the fight
+  if (left > 0 && isMelee(p)) {
+    p.rally = Math.min(p.maxHp * 0.5, (p.rally || 0) + left * CFG.RALLY_FRAC);
+    p.rallyT = CFG.RALLY_TIME;
+  }
   ev(room, 'phit', { id: p.id, x: Math.round(p.x), y: Math.round(p.y), v: Math.round(dmg) });
 
   if (p.mods.thorns) {
@@ -1571,6 +1684,12 @@ function updatePlayers(room, dt) {
     p.dashCd = Math.max(0, p.dashCd - dt);
     updateParry(room, p, dt);
     if (p.chainT > 0) { p.chainT -= dt; if (p.chainT <= 0) p.chainN = 0; }
+    // the rally pool drains if you back off instead of swinging
+    if (p.rallyT > 0) {
+      p.rallyT -= dt;
+      if (p.rallyT <= 0) { p.rally = 0; p.rallyT = 0; }
+      else if (p.rallyT < 1) p.rally *= Math.pow(0.25, dt);
+    }
     p.ang = p.input.ang;
 
     if (p.ultT > 0) {
@@ -1999,6 +2118,17 @@ function landMelee(room, p, W, target, base, boss) {
   const heal = (W.vamp || 0) + p.mods.meleeVamp + (crit ? p.mods.vamp : 0);
   if (heal > 0) healPlayer(p, heal);
 
+  // rally: take back what this fight has already cost you, by hitting things
+  if (p.rally > 0 && p.rallyT > 0) {
+    const back = Math.min(p.rally, dmg * CFG.RALLY_PER_HIT);
+    if (back > 0.5) {
+      p.rally -= back;
+      healPlayer(p, back);
+      ev(room, 'rally', { id: p.id, x: Math.round(p.x), y: Math.round(p.y), v: Math.round(back) });
+    }
+  }
+  if (target.hp <= 0) healPlayer(p, CFG.MELEE_KILL_HEAL);
+
   ev(room, 'melee', {
     id: p.id, x: Math.round(target.x), y: Math.round(target.y),
     a: +p.swingAng.toFixed(2), c: crit ? 1 : 0, w: W.id,
@@ -2206,16 +2336,16 @@ function updateZones(room, dt) {
    are the reason to walk to the corner of one — and both use the same verb as
    everything else, so there is still only one key to learn. */
 
-const NPC_LINES = {
-  quartermaster: [
-    'Down is the only way out. Doors lock behind you when something is still breathing.',
-    'Parry with SPACE. Time it and you send it back. Miss it and you eat it.',
-  ],
-  merchant: ['Credits up front. I do not do tabs.', 'Blade or barrel, same coin.'],
-  smith: ['Bring me steel and a token and I will make it worse for them.'],
-  oracle: ['Something big sleeps at the far end of this floor.', 'The map is already yours. Use it.'],
-  wanderer: ['Take it. I have no use for it where I am going.'],
-};
+/* Who says what. The pool is per speaker per floor, so the quartermaster on
+   the Furnace is not still explaining the parry button — and pressing E again
+   walks down the list rather than repeating the first line forever. */
+function npcLines(role, floorIdx) {
+  const N = Lore.NPCS[role];
+  if (!N) return ['...'];
+  const byFloor = N.lines[Math.min(floorIdx, N.lines.length - 1)] || N.lines[0];
+  return byFloor.length ? byFloor : ['...'];
+}
+function npcName(role) { return (Lore.NPCS[role] && Lore.NPCS[role].name) || role.toUpperCase(); }
 
 function updateSpots(room, dt) {
   for (const s of room.spots || []) {
@@ -2244,24 +2374,46 @@ function openChest(room, p, s) {
     const ang = (i / n) * TAU + rnd(0, 1);
     dropLoot(room, s.x + Math.cos(ang) * 54, s.y + Math.sin(ang) * 54, rollLoot(room, s.tier));
   }
+  // roughly one chest in three is carrying a page of the ledger
+  if (Math.random() < 0.34 || s.tier >= 3) giveNote(room, p);
   ev(room, 'chest', { i: s.i, x: s.x, y: s.y, by: p.name });
   return true;
 }
 
 function talkTo(room, p, s) {
-  const lines = NPC_LINES[s.role] || ['...'];
+  const lines = npcLines(s.role, room.floorIdx);
   // A wanderer hands over one thing, once, and then has nothing left to say
   // beyond the fact that they gave it to you.
   if (s.role === 'wanderer' && !s.used) {
     s.used = 1;
     dropLoot(room, s.x + rnd(-40, 40), s.y + 60, Math.random() < 0.5 ? 'weapon' : 'protocol');
-    evTo(p, 'talk', { role: s.role, line: 'Take it. I have no use for it where I am going.', gave: 1 });
+    evTo(p, 'talk', { role: s.role, who: npcName(s.role), line: lines[0], gave: 1 });
     ev(room, 'npcgave', { i: s.i, x: s.x, y: s.y });
     return true;
   }
   s.line = (s.line || 0) + 1;
   s.talkT = 4;
-  evTo(p, 'talk', { role: s.role, line: lines[s.line % lines.length] });
+  evTo(p, 'talk', { role: s.role, who: npcName(s.role), line: lines[s.line % lines.length] });
+  return true;
+}
+
+/* A note from the archive, if this player has not already read it. Notes are
+   weighted to the floor you are on so the story arrives roughly in order, but
+   an unread note from anywhere is better than nothing. */
+function giveNote(room, p) {
+  if (!p.pid) return false;
+  const prof = Profiles.get(p.pid);
+  const have = new Set(prof.notes || []);
+  const here = Lore.NOTES.filter(n => n.floor === room.floorIdx && !have.has(n.id));
+  const any = Lore.NOTES.filter(n => !have.has(n.id));
+  const pool = here.length ? here : any;
+  if (!pool.length) return false;
+  const note = pick(pool);
+  const updated = Profiles.addNote(p.pid, note.id);
+  if (!updated) return false;
+  send(p.ws, { t: 'profile', p: Profiles.view(updated), gained: 0 });
+  evTo(p, 'note-found', { id: note.id, title: note.title, text: note.text });
+  ev(room, 'notefx', { x: Math.round(p.x), y: Math.round(p.y) });
   return true;
 }
 
@@ -2590,6 +2742,7 @@ function snapshot(room) {
       ky: p.keys, tk: p.tokens, cz: p.curses,
       st: p.stats, pk: p.perks,
       pcd: +p.parryCd.toFixed(2), pcm: CFG.PARRY_CD, prs: p.parries,
+      ral: p.rally > 0.5 ? Math.round(p.rally) : 0,
       rid: p.inRoom,
       ev: p.evq.length ? p.evq : 0,
     };
@@ -2639,6 +2792,9 @@ const CATALOG = {
     blurb: u.blurb, costs: u.costs,
   })),
   freeClasses: FREE_CLASSES,
+  // the whole archive ships with the catalog; the profile says which of it
+  // you have actually found
+  lore: { floors: Lore.FLOORS, notes: Lore.NOTES },
 };
 
 wss.on('connection', (ws) => {
@@ -2810,6 +2966,7 @@ wss.on('connection', (ws) => {
         if (m.x != null) player.x = Number(m.x);
         if (m.y != null) player.y = Number(m.y);
         if (m.hp != null) player.hp = Number(m.hp);
+        if (m.shield != null) player.shield = Number(m.shield);
         if (m.credits != null) player.credits = Number(m.credits);
         if (m.keys != null) player.keys = Number(m.keys);
         if (m.tokens != null) player.tokens = Number(m.tokens);
