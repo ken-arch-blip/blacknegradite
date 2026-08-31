@@ -78,11 +78,18 @@ async function walkTo(cs, x, y, extra) {
   await wait(520);
 }
 
+/* Whether a room is cleared lives in the snapshot, not in the floor message.
+   The floor message is a one-time description of the map; `rm` is the live
+   state. Reading `r.cleared` off the map is how this test kept walking into
+   rooms it had already emptied and then wondering where the enemies went. */
+const cleared = (c, id) => ((c.snap && c.snap.rm[id]) & 1) === 1;
+
 async function goTo(cs, kind, extra) {
   const a = cs[0];
   a.send(Object.assign({ t: 'tp', nextkind: kind, hp: 9999 }, extra || {}));
   await wait(420);
-  const R = a.rooms().find(r => r.kind === kind && !r.cleared) || a.rooms().find(r => r.kind === kind);
+  const R = a.rooms().find(r => r.kind === kind && !cleared(a, r.id))
+    || a.rooms().find(r => r.kind === kind);
   if (!R) return null;
   await walkTo(cs, Math.round(R.x + R.w / 2), Math.round(R.y + R.h / 2), Object.assign({ hp: 9999 }, extra || {}));
   await wait(400);
@@ -426,6 +433,11 @@ async function parrySweep() {
   await wait(600);
   const hurt = a.self().hp;
   check('the rally pool fills when you are hit', a.me().ral > 0, a.me().ral);
+  // Plate up before wading in. Health has to stay where it is for the rally
+  // measurement to mean anything, and a room full of enemies will happily
+  // finish someone standing at 20% while the test watches.
+  a.send({ t: 'tp', shield: 900 });
+  await wait(200);
   for (let i = 0; i < 24 && a.snap.es.length; i++) {
     const e = a.snap.es[0];
     a.send({ t: 'tp', x: e[2] - 30, y: e[3] });
@@ -548,7 +560,7 @@ async function parrySweep() {
   const npc = a.snap.sp.find(s => s[1] === 'npc' && s[7] === a.here().id)
     || a.snap.sp.find(s => {
       const R = a.rooms()[s[7]];
-      return s[1] === 'npc' && R && (R.cleared || QUIET[R.kind]);
+      return s[1] === 'npc' && R && (cleared(a, R.id) || QUIET[R.kind]);
     });
   if (npc) {
     a.ev.length = 0;

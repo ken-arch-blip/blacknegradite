@@ -2980,6 +2980,35 @@ wss.on('connection', (ws) => {
         if (m.nextkind && ROOMS[m.nextkind]) forceRoomKind(room, m.nextkind);
         if (m.ult) player.ultCharge = ultMax(player);
         if (m.killall) { room.enemies = []; room.spawnQueue = []; }
+        // test-only: one of every drop in a ring, for looking at the art
+        if (m.drops) {
+          const kinds = ['credit', 'heal', 'shield', 'key', 'token', 'protocol', 'shard', 'weapon'];
+          kinds.forEach((k, i) => {
+            const a2 = (i / kinds.length) * TAU;
+            dropLoot(room, player.x + Math.cos(a2) * 130, player.y + Math.sin(a2) * 130, k);
+          });
+          for (const w of ['katana', 'greataxe', 'operator', 'sheriff']) {
+            const k = dropLoot(room, player.x + rnd(-190, 190), player.y + rnd(-150, 150), 'weapon');
+            if (k) k.wep = w;
+          }
+        }
+        /* Fill the room with rounds on demand. The flood test needs a
+           guaranteed dense screen to measure a frame rate against, and asking
+           the boss nicely for one meant the measurement depended on whether
+           its pattern happened to be mid-burst — which made a renderer test
+           fail for reasons that had nothing to do with the renderer. */
+        if (m.spray) {
+          const n = Math.min(140, Number(m.spray) | 0);
+          for (let i = 0; i < n; i++) {
+            const a2 = (i / n) * TAU + rnd(-0.05, 0.05);
+            const d = rnd(90, 260);
+            spawnBullet(room, {
+              x: player.x + Math.cos(a2) * d, y: player.y + Math.sin(a2) * d,
+              vx: Math.cos(a2 + 3) * 150, vy: Math.sin(a2 + 3) * 150,
+              dmg: 1, team: 1, r: 8, kind: 2, life: 1.4,
+            });
+          }
+        }
         // Put one enemy round on a collision course with the player, from a
         // fixed distance at a fixed speed, so the parry window can be measured
         // instead of waited for. `shotat` is the direction it travels.
